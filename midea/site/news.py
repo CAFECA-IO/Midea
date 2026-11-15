@@ -344,7 +344,34 @@ class Newsroom:
         if now.weekday() == wd and (now.hour, now.minute) >= (wh, wm) and self._due("weekly", week_start(now.date()).isoformat()):
             self.run_weekly(now.date())
             return "weekly"
+        if self.retry_covers(now):
+            return "covers"
         return None
+
+    _cover_try = 0.0
+
+    def missing_covers(self, today: date, days: int | None = None) -> list[str]:
+        days = int(cfg("cover_retry_days", 3)) if days is None else days
+        since = (today - timedelta(days=days - 1)).isoformat()
+        return [r["slug"] for r in self.s.q("SELECT slug FROM article WHERE status='live' AND cover IS NULL AND day>=? "
+                                            "ORDER BY day DESC, rank", (since,))]
+
+    def retry_covers(self, now: datetime) -> bool:
+        """Every `cover_retry_s` (30 min), draw covers still missing from the last `cover_retry_days` days. The GPU
+        may be held by a process Midea does not own (it is never stopped for this); then the pass ends after the
+        first failure and the next one tries again."""
+        if not self.cover_dir or time.time() - self._cover_try < float(cfg("cover_retry_s", 1800)):
+            return False
+        todo = self.missing_covers(now.date())
+        if not todo or not self._busy.acquire(blocking=False):      # never during the daily run
+            return False
+        self._cover_try = time.time()
+        try:
+            done = self.make_covers(todo, stop_on_gpu=True)
+            log.info("cover retry: %d of %d missing covers drawn", done, len(todo))
+            return done > 0
+        finally:
+            self._busy.release()
 
     def _due(self, kind: str, key: str) -> bool:
         r = self.s.one("SELECT status, tries, started FROM news_run WHERE kind=? AND key=?", (kind, key))
@@ -425,7 +452,7 @@ class Newsroom:
         covers = self.make_covers([m["slug"] for m in made])
         return {"articles": [m["slug"] for m in made], "templates": [m["template"] for m in made], "covers": covers}
 
-    def make_covers(self, slugs: list[str]) -> int:
+    def make_covers(self, slugs: list[str], stop_on_gpu: bool = False) -> int:
         """AI cover per article (Z-Image-Turbo through the studio's ComfyUI), after all writing so Qwen and the image
         model do not take turns on the GPU for every article. A failed cover leaves the article with its chart tile."""
         if not self.cover_dir:
@@ -440,7 +467,10 @@ class Newsroom:
                 self.make_cover(slug, prompt)
                 done += 1
             except Exception as e:  # noqa: BLE001
+                gpu = any(k in str(e) for k in ("VRAM", "GPU", "not enough", "busy"))
                 log.warning("cover for %s failed: %s", slug, e)
+                if stop_on_gpu and gpu:                 # the rest would fail the same way; try again next pass
+                    break
         return done
 
     def make_cover(self, slug: str, prompt: str) -> str:

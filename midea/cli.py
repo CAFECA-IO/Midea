@@ -9,7 +9,7 @@
   midea site admin luphia                              # 指定管理者（審核上架、檢舉、許願製作；GPU 服務）
   midea site news                                      # 立即寫今天的 5 篇報導（已寫過就跳過；--force 重寫）
   midea site news-weekly                               # 立即用上週的報導建立兩部報導影片（編輯選、觀眾選）
-  midea site news-covers                               # 補今天缺的文章封面（--force 全部重畫）
+  midea site news-covers                               # 補最近 7 天缺的文章封面（--force 重畫今天的）
   midea approve <project> scene_plan [--reject --note "..."]
   midea services status | up qwen | down h3
   midea tools | pipelines | doctor | qa video.mp4
@@ -85,9 +85,12 @@ def cmd_site(a: argparse.Namespace) -> None:
                 out = n.run_weekly(force=a.force)
             else:
                 from .site.programming import now_local
-                day = now_local().date().isoformat()
-                rows = n.s.q("SELECT slug FROM article WHERE day=? AND status='live'" + ("" if a.force else " AND cover IS NULL"), (day,))
-                out = {"covers": n.make_covers([r["slug"] for r in rows])}
+                if a.force:              # redraw today's covers
+                    rows = n.s.q("SELECT slug FROM article WHERE day=? AND status='live'", (now_local().date().isoformat(),))
+                    slugs = [r["slug"] for r in rows]
+                else:                    # every cover still missing from the last 7 days
+                    slugs = n.missing_covers(now_local().date(), 7)
+                out = {"missing": len(slugs), "covers": n.make_covers(slugs, stop_on_gpu=True)}
             print(_json.dumps(out, ensure_ascii=False, indent=2))
         finally:                     # do not leave GPU services this command started running without an owner
             for sv in scheduler().services.values():

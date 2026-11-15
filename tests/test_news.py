@@ -212,3 +212,25 @@ def test_depth_rules_code_excerpts_and_key_files():
     p.add("B", "y" * 300, "https://b")
     p.add("C", "z" * 300, "https://c")                     # over budget → left out
     assert [s["n"] for s in p.sources] == [1, 2] and "[2] B <https://b>" in p.text()
+
+
+def test_missing_covers_are_retried_later(site, monkeypatch):
+    c, m = site
+    n = m.st().news
+    n.run_daily(DAY)                                       # mock covers succeed
+    with n.s.tx() as cx:
+        cx.execute("UPDATE article SET cover=NULL")
+    calls = []
+
+    def busy(slug, prompt):
+        calls.append(slug)
+        raise RuntimeError("h3 needs ~22 GB VRAM but only 1.0 GB is free on GPU 0")
+    monkeypatch.setattr(n, "make_cover", busy)
+    now = datetime(2026, 11, 9, 7, 0)
+    assert n.retry_covers(now) is False and len(calls) == 1        # GPU 被佔用：第一張失敗就停，等下一輪
+    assert n.retry_covers(now) is False and len(calls) == 1        # 30 分鐘內不重試
+    n._cover_try = 0
+    monkeypatch.setattr(n, "make_cover", lambda slug, prompt: calls.append(slug) or "x.jpg")
+    assert n.retry_covers(now) is True and len(calls) == 6
+    assert len(n.missing_covers(DAY)) == 5                         # (make_cover 被替換，沒寫回資料庫)
+    assert n.missing_covers(date(2026, 11, 20)) == []              # 超過 3 天不補
