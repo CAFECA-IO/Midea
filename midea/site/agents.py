@@ -499,6 +499,8 @@ class AgentHub:
     def inbox(self) -> list[dict]:
         items: list[dict] = []
         for p in _projects():
+            if p.get("status") in CLOSED:                    # 已取消、已取代、已完成的專案不再等人
+                continue
             for g, rec in (p.get("gates") or {}).items():
                 if rec.get("status") != "awaiting":
                     continue
@@ -598,7 +600,9 @@ class AgentHub:
 
 
 # ================================================================================================ helpers
-_GATE = {"proposal": "企劃", "concept": "創意", "storyboard": "分鏡", "script": "腳本", "final": "成片", "cast": "選角", "look": "視覺"}
+_GATE = {"proposal": "企劃", "concept": "創意", "concepts": "創意", "storyboard": "分鏡", "script": "腳本", "scene_plan": "場景規劃",
+         "assets": "素材", "publish": "上架", "final": "成片", "cast": "選角", "look": "視覺", "product": "商品", "tryon": "定裝", "copy": "文案"}
+CLOSED = ("cancelled", "superseded", "done")
 
 
 def _projects() -> list[dict]:
@@ -649,6 +653,10 @@ def _gate_action(h: AgentHub, pid: str, gate: str, action: str, note: str, by: s
     from ..web import app as board
     p = Project(pid)
     d = p.load()
+    if d.get("status") in CLOSED:                         # 重複按、或別的分頁已處理過
+        return {"ok": True, "already": d.get("status"), "project": d.get("superseded_by")}
+    if ((d.get("gates") or {}).get(gate) or {}).get("status") != "awaiting":
+        return {"ok": True, "already": "decided"}
     if action in ("approve", "reject"):
         p.decide_gate(gate, action == "approve", note, None, by=by)
         if not (pid in board._runs and board._runs[pid].is_alive()) and settings().mode != "mock":
@@ -658,7 +666,7 @@ def _gate_action(h: AgentHub, pid: str, gate: str, action: str, note: str, by: s
     if action == "switch":
         brief = dict(d.get("brief") or {})
         new = Project.create(brief, "animated-explainer", owner=d.get("owner") or "")
-        p.update(lambda x: x.update(status="superseded", superseded_by=new.id))
+        p.update(lambda x: (x.update(status="superseded", superseded_by=new.id), x["gates"][gate].update(status="superseded")))
         if h.news and brief.get("source_article"):
             with h.s.tx() as c:
                 c.execute("UPDATE article SET video_project=? WHERE slug=?", (new.id, brief["source_article"]))
@@ -667,7 +675,7 @@ def _gate_action(h: AgentHub, pid: str, gate: str, action: str, note: str, by: s
         h.event("producer", f"改用 animated-explainer 重新建立：{pid} → {new.id}")
         return {"ok": True, "project": new.id}
     if action == "cancel":
-        p.update(lambda x: x.update(status="cancelled"))
+        p.update(lambda x: (x.update(status="cancelled"), x["gates"][gate].update(status="cancelled")))
         h.event("producer", f"取消製作：{pid}" + (f"（{note}）" if note else ""), "warn")
         return {"ok": True}
     raise ValueError("這個動作不適用")

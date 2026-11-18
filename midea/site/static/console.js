@@ -270,13 +270,21 @@
     var _x = usePoll('/api/inbox', 15000), d = _x[0], reload = _x[1];
     var mobile = useMobile();
     var _f = React.useState('all'), flt = _f[0], setFlt = _f[1];
+    var _g = React.useState({}), gone = _g[0], setGone = _g[1];
     if (!d) return h(M.Skeleton, { rows: 2 });
-    var items = d.items.filter(function (i) { return flt === 'all' || i.type === flt; });
-    var cur = p.itemId ? d.items.filter(function (i) { return i.id === p.itemId; })[0] : (mobile ? null : items[0]);
+    var all = d.items.filter(function (i) { return !gone[i.id]; });
+    d = { items: all };
+    var items = all.filter(function (i) { return flt === 'all' || i.type === flt; });
+    var cur = p.itemId ? all.filter(function (i) { return i.id === p.itemId; })[0] : (mobile ? null : items[0]);
     var counts = {}; d.items.forEach(function (i) { counts[i.type] = (counts[i.type] || 0) + 1; });
     var tabs = [['all', '全部'], ['gate', '關卡'], ['draft', '發布'], ['review', '審核'], ['blocked', '受阻']].filter(function (t) { return t[0] === 'all' || counts[t[0]]; })
       .map(function (t) { return { value: t[0], label: t[1] + ' ' + (t[0] === 'all' ? d.items.length : counts[t[0]]) }; });
-    function done() { reload(); p.refresh(); location.hash = '#/inbox'; }
+    // 處理完立刻從列表移除（不等下一次輪詢）；重新載入後以伺服器為準
+    function done(id) {
+      var g = Object.assign({}, gone); g[id] = true; setGone(g);
+      location.hash = '#/inbox';
+      reload().then(function () { setGone({}); }); p.refresh();
+    }
     var list = h('div', { className: 'cs-inbox-list' }, h(M.SegmentedTabs, { label: '篩選', value: flt, onChange: setFlt, options: tabs }),
       items.length ? items.map(function (it) {
         return h(M.InboxItem, { key: it.id, item: it, icon: ICON[it.agent], active: cur && cur.id === it.id, href: '#/inbox/' + encodeURIComponent(it.id) });
@@ -296,7 +304,7 @@
       if (needNote) { note = ask(needNote); if (note === null) return; }
       if (confirmText && !window.confirm(confirmText)) return;
       setBusy(true);
-      api('/api/inbox/act', { method: 'POST', body: { id: it.id, action: action, note: note } }).then(function () { toast('已處理'); p.done(); })
+      api('/api/inbox/act', { method: 'POST', body: { id: it.id, action: action, note: note } }).then(function (r) { toast(r && r.already ? '已經處理過了' : '已處理'); p.done(it.id); })
         .catch(function (e) { toast(e.message); }).then(function () { setBusy(false); });
     }
     var buttons = [];

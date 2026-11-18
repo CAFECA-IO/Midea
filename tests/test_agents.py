@@ -126,3 +126,23 @@ def test_api_admin_only(site):
     for p in ("/studio/api/flow", "/studio/api/resources", "/studio/api/inbox", "/studio/api/agents/news"):
         assert admin.get(p, headers=H).status_code == 200, p
     assert admin.get("/studio/", headers=H).text.count("console.js") == 1
+
+
+def test_decided_gates_leave_inbox_and_switch_is_idempotent(site):
+    c, m = site
+    hub = m.st().agents
+    from midea.config import settings
+    ws = settings().workspace
+    for pid, pipe in (("20261116-063217-f450ca", "product-3d"), ("20261101-212216-48b9e4", "animated-explainer")):
+        (ws / pid).mkdir(parents=True)
+        (ws / pid / "project.json").write_text(json.dumps({"id": pid, "created": time.time() - 86400, "pipeline": pipe, "status": "awaiting_approval",
+            "brief": {"prompt": "x", "source_article": "s"}, "gates": {"proposal": {"status": "awaiting", "at": time.time() - 86400}}}), encoding="utf-8")
+    gates = {i["id"] for i in hub.inbox() if i["type"] == "gate"}
+    assert gates == {"gate:20261116-063217-f450ca:proposal", "gate:20261101-212216-48b9e4:proposal"}
+    first = hub.act("gate:20261116-063217-f450ca:proposal", "switch")
+    again = hub.act("gate:20261116-063217-f450ca:proposal", "switch")          # 重複按不再建立新專案
+    assert again.get("already") == "superseded" and again["project"] == first["project"]
+    hub.act("gate:20261101-212216-48b9e4:proposal", "cancel")
+    left = {i["id"] for i in hub.inbox() if i["type"] == "gate"}
+    assert left == {f"gate:{first['project']}:proposal"} or left == set()          # 只剩新建立的那一部（mock 下可能還沒到關卡）
+    assert len([d for d in ws.iterdir() if d.name.startswith("2026")]) == 4 + 2 + 1        # 固定 4 部 + 這裡 2 部 + 只新建 1 部
