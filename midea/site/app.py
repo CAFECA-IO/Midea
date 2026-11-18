@@ -68,6 +68,9 @@ class State:
         self.worker = Worker(self.com, actor_bible)
         from .news import Newsroom
         self.news = Newsroom(self.store, community=self.com, catalog=self.cat, cover_dir=data_dir() / "news")
+        from . import agents as AG
+        self.agents = AG.AgentHub(self.store, news=self.news, community=self.com, catalog=self.cat, programming=self.prog)
+        AG.HUB = self.agents
 
 
 def actor_bible(handle: str) -> dict | None:
@@ -185,6 +188,7 @@ async def _start():
                     asyncio.get_running_loop().run_in_executor(None, s.worker.run_once)   # AI moderation + actor replies
                 if n % 60 == 0:
                     asyncio.get_running_loop().run_in_executor(None, s.news.tick)   # 06:00 每日報導、週一 06:30 報導影片
+                    asyncio.get_running_loop().run_in_executor(None, s.agents.sample_gpu)
                     await asyncio.to_thread(s.prog.ensure)
                     from . import studio
                     if await asyncio.to_thread(studio.queue_listings, s):
@@ -1015,6 +1019,7 @@ def _mount_studio() -> None:
     from ..web import app as board
     from . import studio
     studio.install(st)
+    board.AUTH["home"] = lambda: _page("console.html")      # /studio → the agent console; the board moves to /studio/board
     app.mount("/studio", board.app)
 
 

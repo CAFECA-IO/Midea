@@ -19,6 +19,7 @@ from ..project import Project
 from ..web import access
 from ..web import app as board
 from ..web.access import User
+from .programming import now_local
 from .store import kyc_bucket
 
 log = get_logger("site.studio")
@@ -230,6 +231,124 @@ def install(get) -> None:
         fn = (lambda: n.run_daily(force=bool(body.get("force")))) if kind == "daily" else (lambda: n.run_weekly(force=bool(body.get("force"))))
         threading.Thread(target=fn, daemon=True, name=f"news-{kind}").start()
         return {"started": kind}
+
+    # ---------------------------------------------------------------- the agent console (管理智能體)
+    def H():
+        return get().agents
+
+    def _guard(fn):
+        try:
+            return fn()
+        except KeyError as e:
+            raise HTTPException(404, f"找不到 {e}") from e
+        except (ValueError, PermissionError) as e:
+            raise HTTPException(400, str(e)) from e
+
+    @sa.get("/api/agents")
+    def _agents(request: Request) -> dict:
+        access.require_admin(request)
+        return H().overview()
+
+    @sa.get("/api/agents/{key}")
+    def _agent(key: str, request: Request) -> dict:
+        access.require_admin(request)
+        return _guard(lambda: H().detail(key))
+
+    @sa.put("/api/agents/{key}/config")
+    def _agent_cfg(key: str, request: Request, body: dict = Body(...)) -> dict:
+        access.require_admin(request)
+        return _guard(lambda: {"config": H().set_config(key, body), "status": H().status(key)})
+
+    @sa.post("/api/agents/{key}/run")
+    def _agent_run(key: str, request: Request) -> dict:
+        u = access.require_admin(request)
+        h = H()
+        t = _guard(lambda: h.meta(key))["type"]
+        n = get().news
+        fn = {"news": lambda: n.run_daily(force=False), "picker": lambda: n.run_weekly(force=False),
+              "research": lambda: n.research(key).run_weekly(force=True), "art": lambda: (setattr(n, "_cover_try", 0), n.retry_covers(now_local())),
+              "mod": get().worker.run_once, "cast": get().worker.run_once, "prog": get().prog.regroup}.get(t)
+        if not fn:
+            raise HTTPException(400, "製片沒有排程；從「交代一件事」或「需要你」開始")
+        h.event(key, f"{u.name or u.account} 要求立即執行")
+        threading.Thread(target=fn, daemon=True, name=f"agent-{key}").start()
+        return {"started": key}
+
+    @sa.post("/api/agents/{key}/assign")
+    def _agent_assign(key: str, request: Request, body: dict = Body(...)) -> dict:
+        u = access.require_admin(request)
+        text = str(body.get("text") or "").strip()
+        if len(text) < 4:
+            raise HTTPException(400, "請寫下要交代的事")
+        h = H()
+        t = _guard(lambda: h.meta(key))["type"]
+        n = get().news
+        if t == "news":
+            from .research import assign_news
+            fn = lambda: assign_news(n, text)  # noqa: E731
+        elif t == "research":
+            fn = lambda: n.research(key).run_weekly(theme=text)  # noqa: E731
+        elif t == "producer":
+            from ..pipelines import route, run_async
+            brief = {"prompt": text[:2000], "duration_s": 60, "language": "zh-TW", "music": True, "subtitles": True, "assigned_by": u.account}
+            p = Project.create(brief, route(brief), owner="")
+            if settings().mode != "mock":
+                board._runs[p.id] = run_async(p)
+            h.event(key, f"交代：{text[:60]} → 專案 {p.id}")
+            return {"started": key, "project": p.id}
+        else:
+            raise HTTPException(400, "這位智能體不接受臨時交代")
+        h.event(key, f"交代：{text[:60]}")
+        threading.Thread(target=fn, daemon=True, name=f"assign-{key}").start()
+        return {"started": key}
+
+    @sa.post("/api/agents")
+    def _agent_new(request: Request, body: dict = Body(...)) -> dict:
+        access.require_admin(request)
+        return _guard(lambda: {"key": H().create(str(body.get("type")), str(body.get("name") or ""), body)})
+
+    @sa.delete("/api/agents/{key}")
+    def _agent_del(key: str, request: Request) -> dict:
+        access.require_admin(request)
+        if not _guard(lambda: H().meta(key)).get("custom"):
+            raise HTTPException(400, "內建的智能體不能刪除，可以暫停")
+        with H().s.tx() as c:
+            c.execute("DELETE FROM agent_config WHERE key=?", (key,))
+        return {"ok": True}
+
+    @sa.get("/api/inbox")
+    def _inbox(request: Request) -> dict:
+        access.require_admin(request)
+        return {"items": H().inbox()}
+
+    @sa.post("/api/inbox/act")
+    def _inbox_act(request: Request, body: dict = Body(...)) -> dict:
+        u = access.require_admin(request)
+        out = _guard(lambda: H().act(str(body.get("id")), str(body.get("action")), str(body.get("note") or "")[:300], u.account or u.name))
+        if str(body.get("id", "")).startswith("review:") and out.get("listing"):
+            apply_listing(out["listing"]["target"], out["listing"]["decision"], u.account, str(body.get("note") or ""))
+            get().cat.refresh(force=True)
+        return out
+
+    @sa.get("/api/draft/{slug}")
+    def _draft(slug: str, request: Request) -> dict:
+        access.require_admin(request)
+        a = get().news.get(slug)
+        if not a:
+            raise HTTPException(404)
+        return get().news.card(a, full=True)
+
+    @sa.get("/api/flow")
+    def _flow(request: Request) -> dict:
+        access.require_admin(request)
+        return H().flow()
+
+    @sa.get("/api/resources")
+    def _resources(request: Request) -> dict:
+        access.require_admin(request)
+        start = time.time() - 86400
+        rows = H().s.q("SELECT at, total_gb, used_gb, foreign_gb FROM gpu_sample WHERE at>=? ORDER BY at", (start,))
+        return {"gpu": H().gpu(), "samples": [dict(r) for r in rows]}
 
     @sa.get("/api/poll-stats")
     def _poll_stats(request: Request) -> dict:

@@ -88,7 +88,7 @@ pre.json{white-space:pre-wrap;font:12px/1.45 ui-monospace,Menlo,monospace;backgr
 <aside>
   <h1>Midea Studio <small id="mode"></small></h1>
   <div class="me" id="me"></div>
-  <div class="nav"><button id="nav-films" class="on" onclick="goFilms()">影片製作</button><button id="nav-actors" onclick="goActors()">演員陣容 <span id="actor-count" style="color:var(--muted)"></span></button><button id="nav-ads" onclick="goAds()">廣告製作</button><button id="nav-fb" onclick="goFeedback()">觀眾回饋</button><button id="nav-rv" onclick="goReview()" hidden>審核 <span id="rv-count" style="color:var(--muted)"></span></button><button id="nav-news" onclick="goNews()" hidden>報導</button></div>
+  <div class="nav"><button id="nav-films" class="on" onclick="goFilms()">影片製作</button><button id="nav-actors" onclick="goActors()">演員陣容 <span id="actor-count" style="color:var(--muted)"></span></button><button id="nav-ads" onclick="goAds()">廣告製作</button><button id="nav-fb" onclick="goFeedback()">觀眾回饋</button><button id="nav-rv" onclick="goReview()" hidden>審核 <span id="rv-count" style="color:var(--muted)"></span></button><button id="nav-news" onclick="goNews()" hidden>報導</button><a id="nav-agents" href="/studio/" hidden style="margin-left:auto;align-self:center;color:var(--accent2)">← 智能體總覽</a></div>
   <div class="card">
     <h3>新影片</h3>
     <label>一句話描述</label>
@@ -144,7 +144,7 @@ async function init() {
   const me = META.me || {};
   $("#me").innerHTML = META.auth === "cafeca" ? `<b>${esc(me.name)}</b>${me.admin ? ` <span class="badge b-approved">管理者</span>` : ""}
     <a href="/">公開網站</a> · <a href="#" onclick="logout();return false">登出</a>` : `<b>本機操作者</b>`;
-  if (me.admin) { $("#nav-rv").hidden = false; $("#nav-news").hidden = !BASE; refreshReviewCount(); } else if (META.auth === "cafeca") $("#f-auto-wrap").hidden = true;
+  if (me.admin) { $("#nav-rv").hidden = false; $("#nav-news").hidden = !BASE; $("#nav-agents").hidden = !BASE; refreshReviewCount(); } else if (META.auth === "cafeca") $("#f-auto-wrap").hidden = true;
   $("#toolcount").textContent = `${Object.keys(META.pipelines).length} 條製作管線 · ${META.tools} 種工具`;
   for (const [k, p] of Object.entries(META.pipelines)) $("#f-pipe").insertAdjacentHTML("beforeend", `<option value="${k}">${esc(p.title)}</option>`);
   $("#f-go").onclick = create;

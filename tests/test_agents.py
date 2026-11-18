@@ -1,0 +1,128 @@
+"""智能體後台：狀態、執行步驟、需要你（關卡／草稿／審核／受阻）、設定驗證、研究員與 API 權限。"""
+import json
+import time
+from datetime import date, datetime
+
+import pytest
+
+from tests.test_site import H, _user, site  # noqa: F401  (fixture)
+
+DAY = date(2026, 11, 9)
+
+
+def _admin(c, m, handle="boss"):
+    u = _user(c, handle, kyc=2)
+    m.st().com.grant_admin(handle)
+    return u
+
+
+def test_overview_lists_builtin_agents_and_run_steps(site):
+    c, m = site
+    s = m.st()
+    ov = s.agents.overview()
+    assert [a["key"] for a in ov["agents"]] == ["news", "research", "art", "producer", "picker", "mod", "prog", "cast"]
+    assert all(a["state"] in ("idle", "done", "work", "wait", "block", "paused") for a in ov["agents"])
+    s.news.run_daily(DAY)
+    run = s.agents.runs("news")[0]
+    assert run["status"] == "done" and [x["title"] for x in run["steps"]][:3] == ["收集來源", "選題與模板", "研究與寫稿"]
+    assert len(run["steps"][2]["items"]) == 5                     # 每篇一個子項
+    d = s.agents.detail("news")
+    assert d["status"]["key"] == "news" and d["outputs"] and d["metrics"]["runs"] >= 1
+
+
+def test_config_validation(site):
+    c, m = site
+    hub = m.st().agents
+    with pytest.raises(ValueError):
+        hub.set_config("prog", {"paused": True})                  # 節目編排不能暫停
+    with pytest.raises(ValueError):
+        hub.set_config("news", {"time": "25:00"})
+    with pytest.raises(ValueError):
+        hub.set_config("news", {"autonomy": "whatever"})
+    hub.set_config("news", {"time": "07:30", "autonomy": "approve", "instructions": "少寫加密貨幣"})
+    c2 = hub.config("news")
+    assert c2["time"] == "07:30" and c2["autonomy"] == "approve" and c2["instructions"] == "少寫加密貨幣"
+    hub.set_config("mod", {"paused": True})
+    assert next(a for a in hub.overview()["agents"] if a["key"] == "mod")["state"] == "paused"
+
+
+def test_approve_autonomy_sends_drafts_to_inbox_and_publish(site):
+    c, m = site
+    s = m.st()
+    s.agents.set_config("news", {"autonomy": "approve"})
+    s.news.run_daily(DAY)
+    assert s.news.today()["articles"] == [] or all(a.get("status") != "draft" for a in s.news.today()["articles"])
+    drafts = [i for i in s.agents.inbox() if i["type"] == "draft"]
+    assert len(drafts) == 5
+    s.agents.act(drafts[0]["id"], "publish", by="boss")
+    s.agents.act(drafts[1]["id"], "reject", note="重複", by="boss")
+    left = [i for i in s.agents.inbox() if i["type"] == "draft"]
+    assert len(left) == 3 and drafts[0]["id"] not in {i["id"] for i in left}
+
+
+def test_gate_inbox_suggests_explainer_and_switches(site, tmp_path):
+    c, m = site
+    s = m.st()
+    from midea.config import settings
+    ws = settings().workspace
+    pid = "20261116-063217-f450ca"
+    d = ws / pid
+    d.mkdir(parents=True)
+    (d / "project.json").write_text(json.dumps({"id": pid, "created": time.time() - 86400 * 2, "pipeline": "product-3d", "status": "awaiting_approval",
+        "brief": {"prompt": "晶片股重挫", "source_article": "2026-11-09-abc", "news_title": "晶片股重挫"},
+        "gates": {"proposal": {"status": "awaiting", "since": time.time() - 86400 * 2}}}), encoding="utf-8")
+    items = [i for i in s.agents.inbox() if i["type"] == "gate"]
+    assert len(items) == 1 and items[0]["late"] and items[0]["suggest"]
+    assert "animated-explainer" in json.dumps(items[0]["suggest"]) or "動畫解說" in items[0]["suggest"]["label"]
+
+
+def test_blocked_state_shows_in_inbox_and_retry_clears(site):
+    c, m = site
+    hub = m.st().agents
+    hub.set_state("art", "block", "GPU 被外部行程佔用（46.5 GB）")
+    b = [i for i in hub.inbox() if i["type"] == "blocked"]
+    assert b and b[0]["agent"] == "art"
+    hub.act(b[0]["id"], "retry", by="boss")
+    assert not [i for i in hub.inbox() if i["type"] == "blocked"]
+
+
+def test_research_agent_mock_report_and_custom_agent(site, monkeypatch):
+    c, m = site
+    s = m.st()
+    from midea.site import research
+    out = research.Researcher(s.news, "research").run_weekly(force=True)
+    assert out.get("slug")
+    d = [i for i in s.agents.inbox() if i["type"] == "draft"]
+    assert len(d) == 1 and d[0]["agent"] == "research"
+    s.agents.act(d[0]["id"], "publish", by="boss")
+    assert [r["slug"] for r in s.news.reports()] == [out["slug"]]
+    assert all(a["kind"] != "report" for a in s.news.today()["articles"])       # 研究報告不佔每日 5 篇
+    key = s.agents.create("research", "政策研究員", {"weekday": 0, "time": "09:00"})
+    assert key == "research-2" and "research-2" in s.agents.keys()
+    with pytest.raises(ValueError):
+        s.agents.create("news", "第二位記者", {})
+    # 週一 09:00 之後到期；手動剛寫過的不會重複排程
+    now = datetime(2026, 11, 16, 9, 30)
+    assert "research-2" in research.due_researchers(s.news, s.agents, now)
+    research.Researcher(s.news, "research-2").run_weekly(force=True)
+    assert "research-2" not in research.due_researchers(s.news, s.agents, now)
+    assert research.due_researchers(s.news, s.agents, datetime(2026, 11, 18, 9, 30)) == []       # 錯過超過一天不補寫
+
+
+def test_api_admin_only(site):
+    c, m = site
+    viewer = _user(c, "viewer", kyc=1)
+    assert viewer.get("/studio/api/agents", headers=H).status_code == 403
+    assert viewer.post("/studio/api/inbox/act", json={"id": "x", "action": "publish"}, headers=H).status_code == 403
+    admin = _admin(c, m)
+    ov = admin.get("/studio/api/agents", headers=H).json()
+    assert len(ov["agents"]) == 8 and "gpu" in ov and "timeline" in ov
+    assert admin.put("/studio/api/agents/prog/config", json={"paused": True}, headers=H).status_code == 400
+    assert admin.put("/studio/api/agents/news/config", json={"time": "06:15"}, headers=H).status_code == 200
+    r = admin.post("/studio/api/agents", json={"type": "research", "name": "政策研究員", "weekday": 1, "time": "10:00"}, headers=H)
+    assert r.status_code == 200 and r.json()["key"] == "research-2"
+    assert admin.delete("/studio/api/agents/news", headers=H).status_code == 400
+    assert admin.delete("/studio/api/agents/research-2", headers=H).status_code == 200
+    for p in ("/studio/api/flow", "/studio/api/resources", "/studio/api/inbox", "/studio/api/agents/news"):
+        assert admin.get(p, headers=H).status_code == 200, p
+    assert admin.get("/studio/", headers=H).text.count("console.js") == 1

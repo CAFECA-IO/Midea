@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"Midea","components":[{"name":"Logo"},{"name":"Icon"},{"name":"Button"},{"name":"SignInButton"},{"name":"SearchField"},{"name":"SegmentedTabs"},{"name":"SiteHeader"},{"name":"SiteFooter"},{"name":"Badge"},{"name":"Tag"},{"name":"ProgressBar"},{"name":"SectionHeader"},{"name":"BentoGrid"},{"name":"VideoTile"},{"name":"ThemeTile"},{"name":"RankTile"},{"name":"RankRow"},{"name":"DaySlot"},{"name":"ActorCard"},{"name":"InfluenceTag"},{"name":"ViewerCount"},{"name":"ReactionBar"},{"name":"LiveReactions"},{"name":"PollCard"},{"name":"LivePlayer"},{"name":"VideoPlayer"},{"name":"VideoMeta"},{"name":"AIDisclosure"},{"name":"SignInDialog"},{"name":"AccountMenu"},{"name":"Skeleton"},{"name":"EmptyState"},{"name":"TopicBento"},{"name":"BottomNav"},{"name":"ChatPanel"},{"name":"WishCard"},{"name":"WishComposer"},{"name":"AskActor"},{"name":"AnswerTile"},{"name":"TopicHeader"},{"name":"ScheduleDay"},{"name":"ScheduleWeek"},{"name":"KindChip"},{"name":"ArticleFigure"},{"name":"ArticleTile"},{"name":"ArticleReactions"},{"name":"FollowupMeter"},{"name":"QuizCard"},{"name":"SourceList"},{"name":"ArticleCover"},{"name":"CodeExcerpt"}]} */
+/* @ds-bundle: {"format":4,"namespace":"Midea","components":[{"name":"Logo"},{"name":"Icon"},{"name":"Button"},{"name":"SignInButton"},{"name":"SearchField"},{"name":"SegmentedTabs"},{"name":"SiteHeader"},{"name":"SiteFooter"},{"name":"Badge"},{"name":"Tag"},{"name":"ProgressBar"},{"name":"SectionHeader"},{"name":"BentoGrid"},{"name":"VideoTile"},{"name":"ThemeTile"},{"name":"RankTile"},{"name":"RankRow"},{"name":"DaySlot"},{"name":"ActorCard"},{"name":"InfluenceTag"},{"name":"ViewerCount"},{"name":"ReactionBar"},{"name":"LiveReactions"},{"name":"PollCard"},{"name":"LivePlayer"},{"name":"VideoPlayer"},{"name":"VideoMeta"},{"name":"AIDisclosure"},{"name":"SignInDialog"},{"name":"AccountMenu"},{"name":"Skeleton"},{"name":"EmptyState"},{"name":"TopicBento"},{"name":"BottomNav"},{"name":"ChatPanel"},{"name":"WishCard"},{"name":"WishComposer"},{"name":"AskActor"},{"name":"AnswerTile"},{"name":"TopicHeader"},{"name":"ScheduleDay"},{"name":"ScheduleWeek"},{"name":"KindChip"},{"name":"ArticleFigure"},{"name":"ArticleTile"},{"name":"ArticleReactions"},{"name":"FollowupMeter"},{"name":"QuizCard"},{"name":"SourceList"},{"name":"ArticleCover"},{"name":"CodeExcerpt"},{"name":"AgentGlyph"},{"name":"AgentStatus"},{"name":"AgentCard"},{"name":"RunTrace"},{"name":"InboxItem"},{"name":"GpuBar"},{"name":"AgentTimeline"}]} */
 (function () {
   var React = window.React;
   var h = React.createElement;
@@ -724,6 +724,109 @@
       }));
   }
 
+  /* ---------------------------------------------------------------- v5: 製作後台 · 管理智能體 */
+  Object.assign(PATHS, {
+    brush: [['path', { d: 'M14 4l6 6-8 8-6-6z' }], ['path', { d: 'M6 12l-2 2c-1 1-1 4-1 6 2 0 5 0 6-1l2-2' }]],
+    shield: [['path', { d: 'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z' }]],
+    mask: [['path', { d: 'M4 6c3-2 13-2 16 0v5c0 5-4 9-8 9s-8-4-8-9z' }], ['path', { d: 'M8 11h2M14 11h2M9 15c2 1.5 4 1.5 6 0' }]],
+    inbox: [['path', { d: 'M3 13l3-8h12l3 8v6H3z' }], ['path', { d: 'M3 13h5l1 3h6l1-3h5' }]],
+    alert: [['path', { d: 'M12 3 2 21h20z' }], ['path', { d: 'M12 10v5M12 18h.01' }]],
+    chip: [['rect', { x: 6, y: 6, width: 12, height: 12, rx: 2 }], ['path', { d: 'M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4' }]],
+    gear: [['circle', { cx: 12, cy: 12, r: 3 }], ['path', { d: 'M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1' }]],
+    flow: [['circle', { cx: 5, cy: 6, r: 2 }], ['circle', { cx: 19, cy: 6, r: 2 }], ['circle', { cx: 12, cy: 18, r: 2 }], ['path', { d: 'M7 6h10M6 8l5 8M18 8l-5 8' }]],
+    bolt: [['path', { d: 'M13 2 4 14h7l-1 8 9-12h-7z' }]],
+    hand: [['path', { d: 'M7 11V5a1.5 1.5 0 0 1 3 0v5M10 10V4a1.5 1.5 0 0 1 3 0v6M13 10V5a1.5 1.5 0 0 1 3 0v7M16 12V8a1.5 1.5 0 0 1 3 0v6c0 4-3 7-7 7s-6-2-8-6l-1-3a1.5 1.5 0 0 1 2.6-1.4L7 13' }]],
+    undo: [['path', { d: 'M9 14 4 9l5-5' }], ['path', { d: 'M4 9h10a6 6 0 0 1 0 12h-3' }]],
+    resume: [['path', { d: 'M7 4v16l13-8z' }]]
+  });
+  var AGENT_STATE = { work: '工作中', done: '完成', idle: '待命', wait: '等你決定', block: '受阻', paused: '暫停' };
+
+  /* AgentGlyph — the agent's icon tile (agents use icons, never faces, so they are not mistaken for virtual actors) */
+  function AgentGlyph(p) {
+    var size = p.size || 40;
+    return h('span', { className: cx('md-aglyph', p.tone === 'block' && 'is-block'), style: { width: size, height: size, borderRadius: Math.round(size * 0.3) }, 'aria-hidden': 'true' },
+      h(Icon, { name: p.icon || 'grid', size: Math.round(size * 0.5) }));
+  }
+
+  /* AgentStatus — 工作中 · 完成 · 待命 · 等你決定 · 受阻 · 暫停 */
+  function AgentStatus(p) {
+    return h('span', { className: cx('md-astatus', 'is-' + p.state) }, h('i', { 'aria-hidden': 'true' }), p.label || AGENT_STATE[p.state] || p.state);
+  }
+
+  /* AgentCard — one agent in the team grid: status, what it is doing, today and next run */
+  function AgentCard(p) {
+    var a = p.agent;
+    return h('a', { href: p.href || '#', className: cx('md-acard', 'is-' + a.state) },
+      h('span', { className: 'md-acard-head' }, h(AgentGlyph, { icon: a.icon, tone: a.state }),
+        h('span', { className: 'md-acard-id' }, h('b', null, a.name), h('span', null, a.role))),
+      h('span', null, h(AgentStatus, { state: a.state, label: a.state_label })),
+      h('span', { className: 'md-acard-doing' }, a.doing),
+      a.progress != null ? h(ProgressBar, { value: a.progress, label: '進度' }) : null,
+      h('span', { className: 'md-acard-foot' }, h('span', null, '今天 ' + a.today), h('span', null, '下一次 ' + a.next)));
+  }
+
+  /* RunTrace — one execution as a vertical list of steps (ok · run · warn · todo); steps can list sub-items */
+  function RunTrace(p) {
+    var steps = p.steps || [];
+    return h('ol', { className: 'md-trace' }, steps.map(function (s, i) {
+      return h('li', { key: i, className: 'is-' + (s.state || 'ok') },
+        h('span', { className: 'md-trace-dot', 'aria-hidden': 'true' }, s.state === 'warn' ? h(Icon, { name: 'alert', size: 12 }) : (s.state === 'run' || s.state === 'todo') ? null : h(Icon, { name: 'check', size: 12 })),
+        h('div', { className: 'md-trace-body' },
+          h('span', { className: 'md-trace-head' }, h('b', null, s.title), s.time ? h('span', { className: 'md-meta' }, s.time) : null),
+          s.desc ? h('span', { className: 'md-trace-desc' }, s.desc) : null,
+          s.items && s.items.length ? h('ul', { className: 'md-trace-items' }, s.items.map(function (it, j) {
+            return h('li', { key: j, className: 'is-' + (it.state || 'ok') }, h('span', null, it.title), it.meta ? h('span', { className: 'md-meta' }, it.meta) : null);
+          })) : null));
+    }));
+  }
+
+  /* InboxItem — one thing waiting on a person: who sent it, what kind, how long it has waited */
+  function InboxItem(p) {
+    var it = p.item;
+    return h(p.onClick ? 'button' : 'a', { type: p.onClick ? 'button' : undefined, href: p.onClick ? undefined : p.href, onClick: p.onClick,
+      className: cx('md-inbox', p.active && 'is-on', it.type === 'blocked' && 'is-block', it.late && 'is-late') },
+      h(AgentGlyph, { icon: p.icon, size: 34, tone: it.type === 'blocked' ? 'block' : null }),
+      h('span', { className: 'md-inbox-main' },
+        h('span', { className: 'md-inbox-meta' }, h('span', null, it.agent_name + ' · ' + it.kind), h('span', null, '已等 ' + it.wait)),
+        h('b', null, it.title)),
+      p.action || null);
+  }
+
+  /* GpuBar — the GPU's memory split between Midea's services, processes Midea did not start, and free space */
+  function GpuBar(p) {
+    var total = p.total || 1, segs = p.segments || [];
+    var used = segs.reduce(function (n, s) { return n + s.gb; }, 0);
+    return h('div', { className: 'md-gpubar', role: 'img', 'aria-label': p.label || ('GPU 使用 ' + used.toFixed(1) + ' / ' + total + ' GB') },
+      segs.map(function (s, i) {
+        return h('span', { key: i, className: 'is-' + (s.tone || 'midea'), style: { width: Math.max(1, 100 * s.gb / total) + '%' }, title: s.label + ' ' + s.gb + ' GB' },
+          100 * s.gb / total > 18 ? s.label + ' · ' + s.gb + ' GB' : '');
+      }));
+  }
+
+  /* AgentTimeline — today per agent (runs, waiting on you, blocked) with periods when outside processes held the GPU */
+  function AgentTimeline(p) {
+    var lanes = p.lanes || [], W = 1000, L0 = 96, row = 26, H = 30 + lanes.length * row;
+    var x = function (hh) { return L0 + (W - L0) * Math.max(0, Math.min(24, hh)) / 24; };
+    var kids = [];
+    [0, 3, 6, 9, 12, 15, 18, 21, 24].forEach(function (hh) {
+      kids.push(h('line', { key: 'g' + hh, x1: x(hh), y1: 16, x2: x(hh), y2: H, className: 'md-tl-grid' }));
+      kids.push(h('text', { key: 't' + hh, x: x(hh), y: 11, className: 'md-tl-tick', textAnchor: 'middle' }, ('0' + hh).slice(-2) + ':00'));
+    });
+    (p.foreign || []).forEach(function (b, i) { kids.push(h('rect', { key: 'f' + i, x: x(b.from), y: 18, width: Math.max(2, x(b.to) - x(b.from)), height: H - 18, className: 'md-tl-foreign' })); });
+    lanes.forEach(function (ln, i) {
+      var y = 22 + i * row;
+      kids.push(h('text', { key: 'n' + i, x: 0, y: y + 13, className: 'md-tl-name' }, ln.name));
+      (ln.segs || []).forEach(function (s, j) {
+        kids.push(h('rect', { key: 's' + i + '-' + j, x: x(s.from), y: y + 2, width: Math.max(3, x(s.to) - x(s.from)), height: 16, rx: 4, className: 'md-tl-seg is-' + s.status },
+          h('title', null, s.title)));
+      });
+    });
+    if (p.now != null) {
+      kids.push(h('line', { key: 'now', x1: x(p.now), y1: 14, x2: x(p.now), y2: H, className: 'md-tl-now' }));
+    }
+    return h('svg', { className: 'md-timeline', viewBox: '0 0 ' + W + ' ' + H, width: '100%', role: 'img', 'aria-label': p.label || '今天的工作時間軸' }, kids);
+  }
+
   var api = { Logo: Logo, Icon: Icon, Button: Button, SignInButton: SignInButton, SearchField: SearchField, SegmentedTabs: SegmentedTabs,
     SiteHeader: SiteHeader, SiteFooter: SiteFooter, Badge: Badge, Tag: Tag, ProgressBar: ProgressBar, SectionHeader: SectionHeader,
     BentoGrid: BentoGrid, VideoTile: VideoTile, ThemeTile: ThemeTile, RankTile: RankTile, RankRow: RankRow, DaySlot: DaySlot, ActorCard: ActorCard,
@@ -733,6 +836,7 @@
     ChatPanel: ChatPanel, WishCard: WishCard, WishComposer: WishComposer, AskActor: AskActor, AnswerTile: AnswerTile,
     TopicHeader: TopicHeader, ScheduleDay: ScheduleDay, ScheduleWeek: ScheduleWeek,
     KindChip: KindChip, ArticleFigure: ArticleFigure, ArticleTile: ArticleTile, ArticleReactions: ArticleReactions,
-    FollowupMeter: FollowupMeter, QuizCard: QuizCard, SourceList: SourceList, ArticleCover: ArticleCover, CodeExcerpt: CodeExcerpt };
+    FollowupMeter: FollowupMeter, QuizCard: QuizCard, SourceList: SourceList, ArticleCover: ArticleCover, CodeExcerpt: CodeExcerpt,
+    AgentGlyph: AgentGlyph, AgentStatus: AgentStatus, AgentCard: AgentCard, RunTrace: RunTrace, InboxItem: InboxItem, GpuBar: GpuBar, AgentTimeline: AgentTimeline };
   window.Midea = Object.assign(window.Midea || {}, api);
 })();

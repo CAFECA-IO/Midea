@@ -122,7 +122,16 @@ class GateDecision(BaseModel):
 
 @app.get("/", response_class=HTMLResponse)
 def index() -> str:
+    """Inside the public site (/studio) the home is the agent console; the production board moves to /studio/board.
+    The standalone `midea serve` board keeps the board at /."""
+    if AUTH["mode"] == "cafeca" and AUTH.get("home"):
+        return AUTH["home"]()
     return (STATIC / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/board", response_class=HTMLResponse)
+def board_page():
+    return HTMLResponse((STATIC / "index.html").read_text(encoding="utf-8"), headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/meta")

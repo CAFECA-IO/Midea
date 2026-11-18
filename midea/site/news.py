@@ -35,6 +35,7 @@ from xml.etree import ElementTree as ET
 from ..config import settings
 from ..log import get_logger
 from . import news_svg
+from . import agents as AG
 from .community import norm, rules_check
 from .programming import TZ, now_local, week_start
 from .store import Store
@@ -75,7 +76,7 @@ CREATE TABLE IF NOT EXISTS news_run (
 """
 
 REACTS = {"helpful": "有幫助", "sequel": "想看續作", "video": "做成影片", "question": "有疑問"}
-KINDS = {"news": "新聞", "repo": "GitHub", "paper": "論文"}
+KINDS = {"news": "新聞", "repo": "GitHub", "paper": "論文", "report": "研究報告"}
 TEMPLATES = {
     "brief":    {"name": "快訊", "fit": "單一事件，有一個關鍵數字（漲跌、金額、人數）", "figure": "bars"},
     "story":    {"name": "數據故事", "fit": "同一主題有 3 個以上的數據點、前後變化或趨勢", "figure": "bars"},
@@ -84,6 +85,7 @@ TEMPLATES = {
     "versus":   {"name": "對照", "fit": "兩個東西可以並排比：產品、方案、前後兩版", "figure": "compare"},
     "howto":    {"name": "圖解", "fit": "在講一個系統或流程怎麼運作", "figure": "flow"},
     "paper":    {"name": "論文速讀", "fit": "arXiv 等論文", "figure": "categories"},
+    "report":   {"name": "研究報告", "fit": "研究員的長篇專題（不參加每日抽選）", "figure": None},
 }
 QUESTION_MAX, QUESTIONS_PER_DAY = 80, 5
 UA = "MideaNews/1.0 (+https://midea.cafeca.io)"
@@ -335,18 +337,39 @@ class Newsroom:
         if not cfg("enabled", True):
             return None
         now = now or now_local()
-        hh, mm = (int(x) for x in str(cfg("daily_at", "06:00")).split(":"))
-        if (now.hour, now.minute) >= (hh, mm) and self._due("daily", now.date().isoformat()):
+        h = AG.hub()
+        ncfg = h.config("news") if h else {}
+        hh, mm = (int(x) for x in str(ncfg.get("time") or cfg("daily_at", "06:00")).split(":"))
+        if not ncfg.get("paused") and (now.hour, now.minute) >= (hh, mm) and self._due("daily", now.date().isoformat()):
             self.run_daily(now.date())
             return "daily"
-        wd, wt = int(cfg("weekly_weekday", 0)), str(cfg("weekly_at", "06:30"))
+        pcfg = h.config("picker") if h else {}
+        wd, wt = int(cfg("weekly_weekday", 0)), str(pcfg.get("time") or cfg("weekly_at", "06:30"))
         wh, wm = (int(x) for x in wt.split(":"))
-        if now.weekday() == wd and (now.hour, now.minute) >= (wh, wm) and self._due("weekly", week_start(now.date()).isoformat()):
+        if not pcfg.get("paused") and now.weekday() == wd and (now.hour, now.minute) >= (wh, wm) \
+                and self._due("weekly", week_start(now.date()).isoformat()):
             self.run_weekly(now.date())
             return "weekly"
-        if self.retry_covers(now):
+        if h:
+            from .research import due_researchers
+            for key in due_researchers(self, h, now):
+                self.research(key).run_weekly(now)
+                return "research"
+        if not (h and h.config("art").get("paused")) and self.retry_covers(now):
             return "covers"
         return None
+
+    def research(self, key: str = "research"):
+        from .research import Researcher
+        return Researcher(self, key)
+
+    def autonomy(self, agent: str = "news") -> str:
+        h = AG.hub()
+        return h.config(agent)["autonomy"] if h else "publish"
+
+    def instructions(self, agent: str = "news") -> str:
+        h = AG.hub()
+        return str(h.config(agent).get("instructions") or "") if h else ""
 
     _cover_try = 0.0
 
@@ -425,17 +448,32 @@ class Newsroom:
             self._busy.release()
 
     def _daily(self, day: date) -> dict:
+        with AG.run("news", "每日報導") as r:
+            out = self._daily_steps(day, r)
+            r.summary = f"{len(out.get('articles') or [])} 篇" + ("已上架" if self.autonomy() == "publish" else "等你看過") \
+                if isinstance(out.get("articles"), list) else out.get("note", "")
+            return out
+
+    def _daily_steps(self, day: date, r) -> dict:
         n = int(cfg("per_day", 5))
-        have = self.s.q("SELECT id FROM article WHERE day=? AND status='live'", (day.isoformat(),))
+        have = self.s.q("SELECT id FROM article WHERE day=? AND status IN ('live','draft') AND kind!='report'", (day.isoformat(),))
         if len(have) >= n:
-            return {"articles": len(have), "note": "already published"}
+            return {"articles": len(have), "note": "今天的報導已經寫好"}
+        st = r.step("收集來源", "讀 RSS、GitHub、arXiv…", "run")
         cands = self.candidates(day)
         if not cands:
+            r.update(st, state="warn", desc="沒有收集到任何來源")
             raise RuntimeError("沒有收集到任何來源")
+        kinds = Counter(c["kind"] for c in cands)
+        r.update(st, state="ok", desc=f"共 {len(cands)} 則：新聞 {kinds.get('news', 0)}、GitHub {kinds.get('repo', 0)}、論文 {kinds.get('paper', 0)}")
+        st = r.step("選題與模板", "Qwen 選題中…", "run")
         picks = self.pick(cands, n - len(have))
         used = Counter(r["template"] for r in self.s.q("SELECT template FROM article WHERE day=?", (day.isoformat(),)))
         yday = {r["kind"]: r["template"] for r in self.s.q("SELECT kind, template FROM article WHERE day=?",
                                                          ((day - timedelta(days=1)).isoformat(),))}
+        pk = Counter(cands[p["index"]]["kind"] for p in picks)
+        r.update(st, state="ok", desc=f"選 {len(picks)} 題（新聞 {pk.get('news', 0)}、GitHub {pk.get('repo', 0)}、論文 {pk.get('paper', 0)}），依合適度抽模板")
+        st = r.step("研究與寫稿", "每篇先整理研究資料，再寫 4–6 節深度分析", "run")
         made = []
         for p in picks:
             c = cands[p["index"]]
@@ -444,12 +482,22 @@ class Newsroom:
                 art = self.write(c, t, p.get("angle") or "", p.get("query"))
             except Exception as e:  # noqa: BLE001
                 log.warning("write failed for %s: %s", c.get("title"), e)
+                r.item(st, c.get("title", "")[:40], f"沒寫成：{str(e)[:60]}", "warn")
                 continue
             used[t] += 1
-            made.append(self.publish(day, c, t, art, p.get("fit") or {}, rank=self._next_rank(day)))
+            m = self.publish(day, c, t, art, p.get("fit") or {}, rank=self._next_rank(day))
+            made.append(m)
+            chars = sum(len(str(x)) for sec in art.get("sections") or [] for x in sec.get("paragraphs") or [])
+            r.item(st, f"{_clean(art['title'])} · {TEMPLATES[t]['name']} · {len(art.get('sources') or [])} 個來源", f"{chars:,} 字")
+        r.update(st, state="ok" if made else "warn")
         if not made:
             raise RuntimeError("五篇都沒有寫成")
+        r.step("自動檢查", "圖的數字出自來源、同一張圖不混用單位、深度分析字數足夠、程式碼摘錄逐字相符")
+        pub = self.autonomy() == "publish"
+        r.step("上架" if pub else "送你看過", "直接上架（發布後可撤回）" if pub else "放進「需要你」，你核准後才上架")
+        st = r.step("交給美術", f"{len(made)} 篇封面", "ok")
         covers = self.make_covers([m["slug"] for m in made])
+        r.update(st, desc=f"{len(made)} 篇封面 → 美術；畫好 {covers} 張" + ("" if covers == len(made) else "，其餘每 30 分鐘再試"))
         return {"articles": [m["slug"] for m in made], "templates": [m["template"] for m in made], "covers": covers}
 
     def make_covers(self, slugs: list[str], stop_on_gpu: bool = False) -> int:
@@ -457,7 +505,7 @@ class Newsroom:
         model do not take turns on the GPU for every article. A failed cover leaves the article with its chart tile."""
         if not self.cover_dir:
             return 0
-        done = 0
+        done, items, started, err = 0, [], time.time(), None
         for slug in slugs:
             a = self.get(slug)
             if not a:
@@ -466,11 +514,27 @@ class Newsroom:
             try:
                 self.make_cover(slug, prompt)
                 done += 1
+                items.append({"title": a["title"], "meta": "完成", "state": "ok"})
             except Exception as e:  # noqa: BLE001
                 gpu = any(k in str(e) for k in ("VRAM", "GPU", "not enough", "busy"))
+                err = str(e)
+                items.append({"title": a["title"], "meta": "GPU 不足" if gpu else "失敗", "state": "warn"})
                 log.warning("cover for %s failed: %s", slug, e)
                 if stop_on_gpu and gpu:                 # the rest would fail the same way; try again next pass
                     break
+        h = AG.hub()
+        if h and (done or not stop_on_gpu):
+            title = "補封面" if stop_on_gpu else "文章封面"
+            with h.run("art", title) as r:
+                r.step("畫封面", f"Z-Image-Turbo · 1344×768 · {done} / {len(slugs)} 張", "ok" if done == len(slugs) else "warn")
+                r.steps[-1]["items"] = items
+                r.summary = f"{done} / {len(slugs)} 張封面"
+                r.status = "done" if done else "failed"
+        if h:
+            if err and any(k in err for k in ("VRAM", "GPU", "not enough", "busy")) and done < len(slugs):
+                h.set_state("art", "block", "GPU 記憶體不足：" + _gpu_reason(err))
+            elif done:
+                h.set_state("art", None)
         return done
 
     def make_cover(self, slug: str, prompt: str) -> str:
@@ -595,7 +659,10 @@ class Newsroom:
         pack = self.dossier(c, query)
         source = pack.text()
         sys = WRITE_SYSTEM.format(template=TEMPLATES[template]["name"], fit=TEMPLATES[template]["fit"], schema=SCHEMAS[template])
-        user = json.dumps({"angle": angle, "kind": KINDS[c["kind"]], "title": c["title"], "SOURCE": source}, ensure_ascii=False)
+        payload = {"angle": angle, "kind": KINDS[c["kind"]], "title": c["title"], "SOURCE": source}
+        if self.instructions("news"):
+            payload["EDITOR_NOTE"] = self.instructions("news")
+        user = json.dumps(payload, ensure_ascii=False)
         art = _ask("news_write", sys, user, max_tokens=12000)
         problems = validate(art, template)
         if problems:                                             # too short or missing parts: one more try with the reason
@@ -635,7 +702,8 @@ class Newsroom:
             p.add(c.get("source") or "來源", fetch_text(c), c.get("url", ""))
             return p
 
-    def publish(self, day: date, c: dict, template: str, art: dict, fit: dict, rank: int) -> dict:
+    def publish(self, day: date, c: dict, template: str, art: dict, fit: dict, rank: int, status: str | None = None) -> dict:
+        status = status or ("live" if self.autonomy("news") == "publish" else "draft")
         slug = f"{day.isoformat()}-{hashlib.sha1((c.get('url') or c['title']).encode()).hexdigest()[:6]}"
         cited = [x for x in (art.get("sources") or []) if isinstance(x, dict) and x.get("url")]
         sources = cited[:8] if cited else [{"title": c["title"], "url": c.get("url", ""), "source": c.get("source", "")}]
@@ -646,10 +714,10 @@ class Newsroom:
         words = len(_article_text({"body": body}) if body else "")
         with self.s.tx() as cx:
             cx.execute("INSERT OR REPLACE INTO article(slug, day, rank, kind, template, title, dek, body, figure, sources, fit, status, "
-                       "sequel_of, minutes, created) VALUES(?,?,?,?,?,?,?,?,?,?,?,'live',?,?,?)",
+                       "sequel_of, minutes, created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (slug, day.isoformat(), rank, c["kind"], template, _clean(art["title"])[:60], _clean(art["dek"])[:120],
                         json.dumps(body, ensure_ascii=False), json.dumps(fig, ensure_ascii=False) if fig else None,
-                        json.dumps(sources, ensure_ascii=False), json.dumps(fit), c.get("sequel_of"), max(1, round(words / 500)), time.time()))
+                        json.dumps(sources, ensure_ascii=False), json.dumps(fit), status, c.get("sequel_of"), max(1, round(words / 500)), time.time()))
             aid = cx.execute("SELECT id FROM article WHERE slug=?", (slug,)).fetchone()["id"]
             for q in c.get("answers") or []:
                 cx.execute("UPDATE article_question SET answered_in=? WHERE id=?", (aid, q))
@@ -706,11 +774,14 @@ class Newsroom:
 
     def day_list(self, day: str | None = None) -> tuple[str | None, list]:
         if not day:
-            r = self.s.one("SELECT day FROM article WHERE status='live' ORDER BY day DESC LIMIT 1")
+            r = self.s.one("SELECT day FROM article WHERE status='live' AND kind!='report' ORDER BY day DESC LIMIT 1")
             day = r["day"] if r else None
         if not day:
             return None, []
-        return day, list(self.s.q("SELECT * FROM article WHERE day=? AND status='live' ORDER BY rank", (day,)))
+        return day, list(self.s.q("SELECT * FROM article WHERE day=? AND status='live' AND kind!='report' ORDER BY rank", (day,)))
+
+    def reports(self, limit: int = 6) -> list[dict]:
+        return [self.card(a) for a in self.s.q("SELECT * FROM article WHERE status='live' AND kind='report' ORDER BY created DESC LIMIT ?", (limit,))]
 
     def today(self) -> dict:
         day, rows = self.day_list()
@@ -726,7 +797,7 @@ class Newsroom:
 
     def archive(self, days: int = 14) -> list[dict]:
         out = []
-        for r in self.s.q("SELECT DISTINCT day FROM article WHERE status='live' ORDER BY day DESC LIMIT ?", (days,)):
+        for r in self.s.q("SELECT DISTINCT day FROM article WHERE status='live' AND kind!='report' ORDER BY day DESC LIMIT ?", (days,)):
             out.append({"day": r["day"], "label": _day_label(r["day"]), "articles": [self.card(a) for a in self.day_list(r["day"])[1]]})
         return out
 
@@ -842,9 +913,17 @@ class Newsroom:
             return {"error": str(e)}
 
     def _weekly(self, monday: date) -> dict:
+        with AG.run("picker", "每週報導影片") as r:
+            out = self._weekly_steps(monday, r)
+            r.summary = "選出 " + "、".join(("編輯選" if p["pick"] == "editor" else "觀眾選") + f"《{p['title']}》" for p in out.get("picks", [])) \
+                if out.get("picks") else out.get("note", "")
+            return out
+
+    def _weekly_steps(self, monday: date, r) -> dict:
         start, end = monday - timedelta(days=7), monday - timedelta(days=1)
-        arts = list(self.s.q("SELECT * FROM article WHERE status='live' AND day BETWEEN ? AND ? AND video_project IS NULL",
+        arts = list(self.s.q("SELECT * FROM article WHERE status='live' AND kind!='report' AND day BETWEEN ? AND ? AND video_project IS NULL",
                              (start.isoformat(), end.isoformat())))
+        r.step("彙整上週報導", f"{start.month}/{start.day}–{end.month}/{end.day} 共 {len(arts)} 篇")
         if not arts:
             return {"note": "上週沒有報導"}
         fb = {a["id"]: self.feedback_score(a["id"]) for a in arts}
@@ -862,6 +941,9 @@ class Newsroom:
                 c.execute("UPDATE article SET video_project=?, video_pick=? WHERE id=?", (pid, who, a["id"]))
             picks.append({"pick": who, "slug": a["slug"], "title": a["title"], "project": pid, "note": note,
                           "score": ed[a["id"]]["total"] if who == "editor" else fb[a["id"]]["score"]})
+            r.step("編輯選" if who == "editor" else "觀眾選", f"《{a['title']}》· {note}")
+        if picks:
+            r.step("交給製片", f"{len(picks)} 個製作專案，停在第一個關卡等你核准")
         return {"week": f"{start.isoformat()}–{end.isoformat()}", "picks": picks, "considered": len(arts)}
 
     def editor_scores(self, arts: list) -> dict[int, dict]:
@@ -894,16 +976,16 @@ class Newsroom:
         prompt = (f"製作一支 {secs} 秒的新聞解說影片，由 @{reporter} 擔任主播播報。題目：{a['title']}。{a['dek']}"
                   f"重點：{points}。把文章的數據圖做成動態圖卡（{TEMPLATES[a['template']]['name']}）。{lead}"
                   f"片尾寫出來源：{'、'.join(s.get('source', '') for s in json.loads(a['sources']))}，以及「AI 撰寫 · 演員皆為虛擬角色」。")
-        brief = {"prompt": prompt, "duration_s": secs, "aspect": "16:9", "aspect_locked": True, "language": "zh-TW",
+        brief = {"news_title": a["title"], "prompt": prompt, "duration_s": secs, "aspect": "16:9", "aspect_locked": True, "language": "zh-TW",
                  "music": True, "subtitles": True, "source_article": a["slug"], "news_pick": who, "news_note": note,
                  "figure": json.loads(a["figure"]) if a["figure"] else None, "quiz": body.get("quiz")}
         if self.make_video_hook:
             return self.make_video_hook(brief, who)
         from .. import actors as AC
-        from ..pipelines import route, run_async
+        from ..pipelines import run_async
         from ..project import Project
         brief["actors"] = AC.resolve_list([reporter])
-        p = Project.create(brief, cfg("video_pipeline", "") or route(brief | {"prompt": brief["prompt"] + " 解釋"}), owner="")
+        p = Project.create(brief, cfg("video_pipeline", "") or "animated-explainer", owner="")
         if not is_mock() and cfg("weekly_autostart", True):
             run_async(p)
         return p.id
@@ -930,7 +1012,7 @@ def validate(art: dict, template: str) -> list[str]:
         if not str(art.get(k) or "").strip():
             p.append(f"missing {k}")
     need = {"brief": ["points", "paragraphs"], "story": ["steps"], "ranking": ["items"], "timeline": ["events"],
-            "versus": ["sides"], "howto": ["steps"], "paper": ["oneline", "method", "findings"]}[template]
+            "versus": ["sides"], "howto": ["steps"], "paper": ["oneline", "method", "findings"], "report": ["sections"]}[template]
     for k in need:
         if not art.get(k):
             p.append(f"missing {k}")
@@ -993,6 +1075,13 @@ def _spaced(v: Any, key: str = "") -> Any:
     if isinstance(v, list):
         return [_spaced(x, key) for x in v]
     return spaced(v) if isinstance(v, str) else v
+
+
+def _gpu_reason(err: str) -> str:
+    m = re.search(r"only ([\d.]+) GB is free.*?Held by processes outside Midea: (.*?)\. Free", err)
+    if m:
+        return f"只剩 {m.group(1)} GB，被外部行程佔用（{m.group(2)}）；每 30 分鐘再試"
+    return err[:160]
 
 
 def _verbatim(snippet: Any, source: str) -> bool:

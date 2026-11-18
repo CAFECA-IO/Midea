@@ -499,6 +499,16 @@ REPLY_SYSTEM = ("You are a virtual actor on Midea, an AI video platform. Answer 
                 "decline=true. Return {\"reply\": \"...\", \"decline\": false}.")
 
 
+def _short_err(e: Exception) -> str:
+    t = str(e)
+    m = re.search(r"only ([\d.]+) GB is free", t)
+    if m:
+        return f"GPU 只剩 {m.group(1)} GB（被外部行程佔用）"
+    if "Connection" in t or "503" in t:
+        return "Qwen 暫時連不上"
+    return t[:120]
+
+
 class Worker:
     """Background AI pass: moderation of everything that passed the rules, then the actors' text replies."""
 
@@ -516,7 +526,13 @@ class Worker:
 
     def _run(self) -> dict:
         from ..providers.llm import llm
+        from . import agents as AG
+        h = AG.hub()
         todo = self.com.pending_ai()
+        if h and h.config("mod").get("paused"):
+            todo = {**todo, "chat": [], "wish": [], "question": []}
+        if h and h.config("cast").get("paused"):
+            todo = {**todo, "replies": []}
         done = {"moderated": 0, "replies": 0}
         items = [(k, r["id"], r["text"]) for k in ("chat", "wish", "question") for r in todo[k]]
         if items:
@@ -529,10 +545,13 @@ class Worker:
                     res = {str(x.get("id")): x.get("category") for x in (out.get("results") or [])}
                 except Exception as e:  # noqa: BLE001
                     log.warning("AI moderation skipped this round: %s", e)
+                    AG.set_state("mod", "block", f"AI 複查暫停：{_short_err(e)}；規則照常擋，之後自動重試")
                     return done
             for k, i, _ in items:
                 self.com.apply_ai(k, i, res.get(f"{k}:{i}"))
                 done["moderated"] += 1
+            AG.count("mod", "checked", done["moderated"])
+            AG.set_state("mod", None)
         for q in todo["replies"]:
             bible = self.bible(q["actor"])
             if not bible:
@@ -551,7 +570,10 @@ class Worker:
                     decl = bool(r.get("decline"))
                 self.com.set_reply(q["id"], text or None, declined=decl or not text)
                 done["replies"] += 1
+                AG.count("cast", "replied")
+                AG.set_state("cast", None)
             except Exception as e:  # noqa: BLE001
                 log.warning("actor reply failed for question %s: %s", q["id"], e)
+                AG.set_state("cast", "block", f"{len(todo['replies'])} 則提問等待回覆：{_short_err(e)}；之後自動重試")
                 break
         return done

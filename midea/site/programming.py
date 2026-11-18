@@ -186,6 +186,11 @@ class Programming:
             d = {"at": time.time(), "topics": [t.to() for t in tops]}
             _write(self.topics_file(), d)
             log.info("topics regrouped: %s", ", ".join(t.title for t in tops))
+            from . import agents as AG
+            if AG.hub():
+                with AG.run("prog", "歸納主題") as r:
+                    r.step("歸納主題", "依最近 30 天的觀看與即時反應", items=[{"title": t.title, "meta": "", "state": "ok"} for t in tops])
+                    r.summary = f"{len(tops)} 個主題"
             return d
 
     # ------------------------------------------------------------ weekly schedule
@@ -237,6 +242,11 @@ class Programming:
             if with_poll:
                 self._open_poll(monday, plan, topics)
             log.info("week %s planned: %d slots, %d reruns", monday, len(slots), sum(1 for s in slots if s.get("influence") == "rerun"))
+            from . import agents as AG
+            if AG.hub():
+                with AG.run("prog", "排節目表") as r:
+                    r.step("排節目表", f"{monday.month}/{monday.day} 那一週 · {len(slots)} 個時段")
+                    r.summary = f"{monday.month}/{monday.day} 那一週的節目表"
             return plan
 
     def _reruns(self, monday: date) -> list[dict]:

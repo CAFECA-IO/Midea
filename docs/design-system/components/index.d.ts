@@ -187,6 +187,30 @@ export declare function ArticleCover(props: ArticleCoverProps): React.ReactEleme
 export interface CodeExcerptProps { path: string; code: string; lang?: string; note?: string; href?: string | null }
 export declare function CodeExcerpt(props: CodeExcerptProps): React.ReactElement;
 
+// v5 — 智能體後台
+export type AgentState = "work" | "done" | "idle" | "wait" | "block" | "paused";
+export interface AgentGlyphProps { icon?: IconName; size?: number; tone?: AgentState | null }
+export declare function AgentGlyph(props: AgentGlyphProps): React.ReactElement;
+export interface AgentStatusProps { state: AgentState; label?: string }
+export declare function AgentStatus(props: AgentStatusProps): React.ReactElement;
+export interface AgentSummary { key: string; name: string; role: string; icon: IconName; state: AgentState; state_label?: string; doing: string;
+  progress?: number | null; today: string; next: string }
+export interface AgentCardProps { agent: AgentSummary; href?: string }
+export declare function AgentCard(props: AgentCardProps): React.ReactElement;
+export interface RunStep { title: string; desc?: string; time?: string; state?: "ok" | "run" | "warn" | "todo";
+  items?: { title: string; meta?: string; state?: "ok" | "run" | "warn" | "todo" }[] }
+export interface RunTraceProps { steps: RunStep[] }
+export declare function RunTrace(props: RunTraceProps): React.ReactElement;
+export interface InboxEntry { id: string; type: "gate" | "draft" | "review" | "blocked"; title: string; kind: string; agent_name: string; wait: string; late?: boolean }
+export interface InboxItemProps { item: InboxEntry; icon?: IconName; href?: string; onClick?: () => void; active?: boolean; action?: React.ReactNode }
+export declare function InboxItem(props: InboxItemProps): React.ReactElement;
+export interface GpuBarProps { total: number; segments: { label: string; gb: number; tone?: "midea" | "foreign" | "other" }[]; label?: string }
+export declare function GpuBar(props: GpuBarProps): React.ReactElement;
+/** from / to are hours of the day (0–24, decimals allowed) */
+export interface TimelineSegment { from: number; to: number; status: "done" | "running" | "failed" | "wait" | "block"; title?: string }
+export interface AgentTimelineProps { lanes: { key?: string; name: string; segs: TimelineSegment[] }[]; foreign?: { from: number; to: number }[]; now?: number; label?: string }
+export declare function AgentTimeline(props: AgentTimelineProps): React.ReactElement;
+
 declare global { interface Window { Midea: { Logo: typeof Logo; Icon: typeof Icon; Button: typeof Button; SignInButton: typeof SignInButton;
   SearchField: typeof SearchField; SegmentedTabs: typeof SegmentedTabs; SiteHeader: typeof SiteHeader; SiteFooter: typeof SiteFooter;
   Badge: typeof Badge; Tag: typeof Tag; ProgressBar: typeof ProgressBar; SectionHeader: typeof SectionHeader; BentoGrid: typeof BentoGrid;
@@ -199,4 +223,6 @@ declare global { interface Window { Midea: { Logo: typeof Logo; Icon: typeof Ico
   TopicHeader: typeof TopicHeader; ScheduleDay: typeof ScheduleDay; ScheduleWeek: typeof ScheduleWeek;
   KindChip: typeof KindChip; ArticleFigure: typeof ArticleFigure; ArticleTile: typeof ArticleTile; ArticleReactions: typeof ArticleReactions;
   FollowupMeter: typeof FollowupMeter; QuizCard: typeof QuizCard; SourceList: typeof SourceList;
-  ArticleCover: typeof ArticleCover; CodeExcerpt: typeof CodeExcerpt } } }
+  ArticleCover: typeof ArticleCover; CodeExcerpt: typeof CodeExcerpt;
+  AgentGlyph: typeof AgentGlyph; AgentStatus: typeof AgentStatus; AgentCard: typeof AgentCard; RunTrace: typeof RunTrace;
+  InboxItem: typeof InboxItem; GpuBar: typeof GpuBar; AgentTimeline: typeof AgentTimeline } } }
