@@ -186,6 +186,7 @@ def test_tick_schedule(site, monkeypatch):
     calls = []
     monkeypatch.setattr(n, "run_daily", lambda d=None, **k: (calls.append(("daily", d)), n._start("daily", d.isoformat())))
     monkeypatch.setattr(n, "run_weekly", lambda d=None, **k: (calls.append(("weekly", d)), n._start("weekly", "2026-11-09")))
+    monkeypatch.setattr(n, "missing_video_covers", lambda: [])          # 這裡只測排程
     assert n.tick(datetime(2026, 11, 9, 5, 59)) is None
     assert n.tick(datetime(2026, 11, 9, 6, 0)) == "daily"
     assert n.tick(datetime(2026, 11, 9, 6, 10)) is None             # 06:30 前不做影片
@@ -234,3 +235,26 @@ def test_missing_covers_are_retried_later(site, monkeypatch):
     assert n.retry_covers(now) is True and len(calls) == 6
     assert len(n.missing_covers(DAY)) == 5                         # (make_cover 被替換，沒寫回資料庫)
     assert n.missing_covers(date(2026, 11, 20)) == []              # 超過 3 天不補
+
+
+def test_weekly_video_ready_and_video_covers(site):
+    c, m = site
+    s = m.st()
+    n = s.news
+    n.run_daily(DAY)
+    slug = n.today()["articles"][0]["slug"]
+    with n.s.tx() as cx:
+        cx.execute("UPDATE article SET video_project=?, video_pick='editor' WHERE slug=?", ("20261101-000000-aaaaaa", slug))
+    r = c.get("/api/public/v1/news/today")
+    assert r.status_code == 200, r.text                                   # 影片上架後報導頁不能壞
+    card = next(a for a in r.json()["articles"] if a["slug"] == slug)
+    assert card["video"]["status"] == "ready" and card["video"]["image"].startswith("/media/t/")
+    todo = n.missing_video_covers()
+    assert "20261101-000000-aaaaaa" in todo and all(not w.startswith("actor:") for w in todo)
+    assert n.make_video_covers(todo) == len(todo)
+    from midea.config import settings
+    assert (settings().workspace / "20261101-000000-aaaaaa" / "final" / "cover.jpg").is_file()
+    assert n.missing_video_covers() == []
+    v = next(x for x in s.cat.versions("20261101-000000-aaaaaa"))
+    assert v.thumb.endswith("final/cover.jpg") and "?v=" in v.image
+    assert c.get(v.image).status_code == 200

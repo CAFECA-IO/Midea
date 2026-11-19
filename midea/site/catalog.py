@@ -38,10 +38,19 @@ class Video:
     description: str = ""
     primary: bool = False          # the version shown on tiles (16:9, longest)
 
+    @property
+    def image(self) -> str:
+        """Thumbnail URL; the file's mtime is in the query so a new cover is not hidden by the CDN's day-long cache."""
+        try:
+            v = int(Path(self.thumb).stat().st_mtime) if self.thumb else 0
+        except OSError:
+            v = 0
+        return f"/media/t/{self.id}.jpg" + (f"?v={v}" if v else "")
+
     def public(self, actor_names: dict[str, str] | None = None) -> dict:
         d = {k: v for k, v in asdict(self).items() if k not in ("file", "thumb", "srt")}
         d["src"] = f"/media/v/{self.id}.mp4"
-        d["image"] = f"/media/t/{self.id}.jpg"
+        d["image"] = self.image
         d["captions"] = f"/media/c/{self.id}.vtt" if self.srt else None
         d["duration_label"] = fmt_dur(self.duration)
         if actor_names is not None:
@@ -189,7 +198,8 @@ class Catalog:
             m = _SUFFIX.search(stem)
             length = (m.group(1) + "s") if m else ""
             aspect = m.group(2).replace("x", ":") if m else (brief.get("aspect") or "16:9")
-            thumb = root / (it.get("thumbnail") or "")
+            cover = root / "final" / "cover.jpg"                 # AI cover (美術) wins over the frame grab
+            thumb = cover if cover.is_file() else root / (it.get("thumbnail") or "")
             sub = " · ".join(x for x in [kind, brand] if x)
             out.append(Video(id=_vid(d["id"], rel), work=d["id"], title=title, subtitle=sub, kind=kind,
                              duration=_probe(root / rel, self._dur_cache), aspect=aspect, length=length,

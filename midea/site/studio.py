@@ -135,7 +135,7 @@ def feedback(state, u: User) -> dict:
         favs = q("SELECT COUNT(*) n FROM favorite WHERE video IN ({ids})")
         live = q("SELECT kind, SUM(n) n FROM live_reaction WHERE video IN ({ids}) GROUP BY kind")
         prim = next((cat.get(i) for i in ids if cat.get(i) and cat.get(i).primary), None) or (cat.get(ids[0]) if ids else None)
-        out.append({**w, "image": f"/media/t/{prim.id}.jpg" if prim else None, "href": f"/watch/{prim.id}" if prim else None,
+        out.append({**w, "image": prim.image if prim else None, "href": f"/watch/{prim.id}" if prim else None,
                     "views": {"plays": int(v0["n"] or 0) if v0 else 0, "completed": int(v0["c"] or 0) if v0 else 0,
                               "viewers": int(v0["u"] or 0) if v0 else 0, "completed_7d": int(v0["w"] or 0) if v0 else 0},
                     "reactions": reacts, "not_interested_reasons": reasons, "favorites": int(favs[0]["n"]) if favs else 0,

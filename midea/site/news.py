@@ -385,16 +385,92 @@ class Newsroom:
         first failure and the next one tries again."""
         if not self.cover_dir or time.time() - self._cover_try < float(cfg("cover_retry_s", 1800)):
             return False
-        todo = self.missing_covers(now.date())
-        if not todo or not self._busy.acquire(blocking=False):      # never during the daily run
+        todo, vids = self.missing_covers(now.date()), self.missing_video_covers()
+        if not (todo or vids) or not self._busy.acquire(blocking=False):      # never during the daily run
             return False
         self._cover_try = time.time()
         try:
-            done = self.make_covers(todo, stop_on_gpu=True)
-            log.info("cover retry: %d of %d missing covers drawn", done, len(todo))
+            done = self.make_covers(todo, stop_on_gpu=True) if todo else 0
+            if vids and (done == len(todo)):                  # GPU 還被佔用就等下一輪
+                done += self.make_video_covers(vids)
+            log.info("cover retry: %d of %d missing covers drawn", done, len(todo) + len(vids))
             return done > 0
         finally:
             self._busy.release()
+
+    # ------------------------------------------------------------ video covers
+    def missing_video_covers(self) -> list[str]:
+        """Published official videos (projects without an owner) whose `final/` has no AI cover yet."""
+        if not self.cat or not self.cover_dir:
+            return []
+        out, ws = [], settings().workspace
+        for work in sorted({v.work for v in self.cat.refresh().videos.values() if not v.work.startswith("actor:")}, reverse=True):
+            root = ws / work
+            if (root / "final" / "cover.jpg").is_file():
+                continue
+            try:
+                d = json.loads((root / "project.json").read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                continue
+            if d.get("owner"):                                 # 創作者自己的作品不替換縮圖
+                continue
+            out.append(work)
+        return out
+
+    def video_cover_prompt(self, work: str) -> tuple[str, str]:
+        d = json.loads((settings().workspace / work / "project.json").read_text(encoding="utf-8"))
+        brief = d.get("brief") or {}
+        a = self.get(brief["source_article"]) if brief.get("source_article") else None
+        if a:
+            body = json.loads(a["body"])
+            return a["title"], str(body.get("cover_prompt") or a["title"])
+        vs = self.cat.versions(work) if self.cat else []
+        title = vs[0].title if vs else work
+        return title, f"{title}. {(vs[0].description if vs else '')[:300]} {str(brief.get('prompt') or '')[:300]}"
+
+    def make_video_covers(self, works: list[str]) -> int:
+        done, items, err = 0, [], None
+        for work in works:
+            title = work
+            try:
+                title, prompt = self.video_cover_prompt(work)
+                self.make_video_cover(work, prompt)
+                done += 1
+                items.append({"title": title, "meta": "影片封面 · 完成", "state": "ok"})
+            except Exception as e:  # noqa: BLE001
+                err = str(e)
+                items.append({"title": title, "meta": "影片封面 · " + ("GPU 不足" if _gpu_err(err) else "失敗"), "state": "warn"})
+                log.warning("video cover for %s failed: %s", work, e)
+                if _gpu_err(err):
+                    break
+        if self.cat and done:
+            self.cat.refresh(force=True)
+        h = AG.hub()
+        if h and done:
+            with h.run("art", "影片封面") as r:
+                r.step("畫影片封面", f"Z-Image-Turbo · 1344×768 · {done} / {len(works)} 張", "ok" if done == len(works) else "warn")
+                r.steps[-1]["items"] = items
+                r.summary = f"{done} / {len(works)} 張影片封面"
+        if h and err and _gpu_err(err):
+            h.set_state("art", "block", "GPU 記憶體不足：" + _gpu_reason(err))
+        return done
+
+    def make_video_cover(self, work: str, prompt: str) -> str:
+        """A 16:9 AI cover for a video, saved as `final/cover.jpg` next to the deliverables (the catalog prefers it)."""
+        from ..providers import image_zimage
+        final = settings().workspace / work / "final"
+        png = final / "cover.png"
+        full = (f"{prompt}. Key art for an explainer video, cinematic soft light, deep warm dark tones with amber highlights, "
+                f"one clear focal subject, rich detail, 16:9 composition, no text, no letters, no logos, no watermark, no identifiable people")
+        image_zimage.generate(full, png, width=1344, height=768, label=f"video-{work}")
+        out = final / "cover.jpg"
+        try:
+            from PIL import Image
+            Image.open(png).convert("RGB").save(out, "JPEG", quality=86, optimize=True, progressive=True)
+            png.unlink(missing_ok=True)
+        except Exception:  # noqa: BLE001
+            png.rename(out)
+        return out.name
 
     def _due(self, kind: str, key: str) -> bool:
         r = self.s.one("SELECT status, tries, started FROM news_run WHERE kind=? AND key=?", (kind, key))
@@ -769,7 +845,8 @@ class Newsroom:
         if self.cat:
             vs = self.cat.versions(a["video_project"])
             if vs:
-                out |= {"status": "ready", "id": vs[0].id, "image": vs[0].image}
+                v = next((x for x in vs if x.primary), vs[0])
+                out |= {"status": "ready", "id": v.id, "image": v.image}
         return out
 
     def day_list(self, day: str | None = None) -> tuple[str | None, list]:
@@ -1075,6 +1152,10 @@ def _spaced(v: Any, key: str = "") -> Any:
     if isinstance(v, list):
         return [_spaced(x, key) for x in v]
     return spaced(v) if isinstance(v, str) else v
+
+
+def _gpu_err(err: str) -> bool:
+    return any(k in err for k in ("VRAM", "GPU", "not enough", "busy"))
 
 
 def _gpu_reason(err: str) -> str:

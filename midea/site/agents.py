@@ -676,9 +676,27 @@ def _gate_action(h: AgentHub, pid: str, gate: str, action: str, note: str, by: s
         return {"ok": True, "project": new.id}
     if action == "cancel":
         p.update(lambda x: (x.update(status="cancelled"), x["gates"][gate].update(status="cancelled")))
+        _relink_article(h, pid, (d.get("brief") or {}).get("source_article"))
         h.event("producer", f"取消製作：{pid}" + (f"（{note}）" if note else ""), "warn")
         return {"ok": True}
     raise ValueError("這個動作不適用")
+
+
+def _relink_article(h: AgentHub, pid: str, slug: str | None) -> None:
+    """When the project an article points to is cancelled, point the article at another live project made from it."""
+    if not slug or not h.news:
+        return
+    a = h.news.get(slug)
+    if not a or a["video_project"] != pid:
+        return
+    others = [p for p in _projects() if p["id"] != pid and (p.get("brief") or {}).get("source_article") == slug
+              and p.get("status") not in ("cancelled", "superseded")]
+    nxt = sorted(others, key=lambda p: (p.get("status") != "done", -float(p.get("created") or 0)))[0]["id"] if others else None
+    if not nxt:
+        return
+    with h.s.tx() as c:
+        c.execute("UPDATE article SET video_project=? WHERE slug=?", (nxt, slug))
+    h.event("picker", f"《{a['title']}》的影片改指向 {nxt}")
 
 
 def _article_title(h: AgentHub, slug: str | None) -> str | None:
