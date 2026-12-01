@@ -319,7 +319,12 @@ def install(get) -> None:
     @sa.get("/api/inbox")
     def _inbox(request: Request) -> dict:
         access.require_admin(request)
-        return {"items": H().inbox()}
+        return {"items": H().inbox(), "policy": H().policy()}
+
+    @sa.put("/api/policy")
+    def _policy(request: Request, body: dict = Body(...)) -> dict:
+        access.require_admin(request)
+        return _guard(lambda: H().set_policy(body))
 
     @sa.post("/api/inbox/act")
     def _inbox_act(request: Request, body: dict = Body(...)) -> dict:

@@ -230,7 +230,7 @@
         h('div', { className: 'cs-field' }, h('b', null, '自主程度'), h('div', { className: 'cs-choice' }, Object.keys(d.autonomy_options).map(function (k) {
           return h('button', { key: k, type: 'button', className: f.autonomy === k ? 'is-on' : '', 'aria-pressed': f.autonomy === k ? 'true' : 'false', disabled: !editable,
             onClick: function () { setF(Object.assign({}, f, { autonomy: k })); } }, h('b', null, d.autonomy_options[k]),
-            h('span', null, { propose: '提出計畫，你同意後才動手', approve: '做完放進「需要你」，核准後才發布', publish: '直接發布，你可以事後撤回' }[k]));
+            h('span', null, { propose: '提出計畫，你同意後才動手', approve: '做完放進「需要你」；沒有人反對就照「需要你」的等待時間發布', publish: '直接發布，你可以事後撤回' }[k]));
         }))),
         m.type === 'news' || m.type === 'research' || m.type === 'picker' ? h('div', { className: 'cs-field cs-inline' },
           m.type === 'research' ? h('label', null, h('b', null, '星期'), h('select', { className: 'md-input', value: f.weekday, onChange: function (e) { setF(Object.assign({}, f, { weekday: e.target.value })); } },
@@ -272,6 +272,7 @@
     var _f = React.useState('all'), flt = _f[0], setFlt = _f[1];
     var _g = React.useState({}), gone = _g[0], setGone = _g[1];
     if (!d) return h(M.Skeleton, { rows: 2 });
+    var pol = d.policy;
     var all = d.items.filter(function (i) { return !gone[i.id]; });
     d = { items: all };
     var items = all.filter(function (i) { return flt === 'all' || i.type === flt; });
@@ -280,7 +281,8 @@
     var tabs = [['all', '全部'], ['gate', '關卡'], ['draft', '發布'], ['review', '審核'], ['blocked', '受阻']].filter(function (t) { return t[0] === 'all' || counts[t[0]]; })
       .map(function (t) { return { value: t[0], label: t[1] + ' ' + (t[0] === 'all' ? d.items.length : counts[t[0]]) }; });
     // 處理完立刻從列表移除（不等下一次輪詢）；重新載入後以伺服器為準
-    function done(id) {
+    function done(id, keep) {
+      if (keep) { reload(); return; }
       var g = Object.assign({}, gone); g[id] = true; setGone(g);
       location.hash = '#/inbox';
       reload().then(function () { setGone({}); }); p.refresh();
@@ -290,8 +292,23 @@
         return h(M.InboxItem, { key: it.id, item: it, icon: ICON[it.agent], active: cur && cur.id === it.id, href: '#/inbox/' + encodeURIComponent(it.id) });
       }) : h(M.EmptyState, { title: '目前沒有需要你決定的事', body: '智能體送來的關卡、草稿、檢舉與受阻都會出現在這裡。' }),
       h('p', { className: 'md-meta' }, '依等待時間排序；超過 24 小時的以紅字標出。'));
-    if (mobile) return h(React.Fragment, null, cur ? h(Detail, { it: cur, done: done, mobile: true }) : h(React.Fragment, null, h(Top, { title: '需要你 · ' + d.items.length }), list));
-    return h(React.Fragment, null, h(Top, { title: '需要你決定 · ' + d.items.length }), h('div', { className: 'cs-inbox' }, list, cur ? h(Detail, { key: cur.id, it: cur, done: done }) : null));
+    var bar = pol ? h(Policy, { pol: pol, reload: reload }) : null;
+    if (mobile) return h(React.Fragment, null, cur ? h(Detail, { it: cur, done: done, mobile: true }) : h(React.Fragment, null, h(Top, { title: '需要你 · ' + d.items.length }), bar, list));
+    return h(React.Fragment, null, h(Top, { title: '需要你決定 · ' + d.items.length }), bar, h('div', { className: 'cs-inbox' }, list, cur ? h(Detail, { key: cur.id, it: cur, done: done }) : null));
+  }
+
+  /* 沒有人反對就繼續：管理者不在線時工作照常往前；要攔下來就退回、取消或暫緩 */
+  function Policy(p) {
+    var pol = p.pol;
+    function save(patch) { api('/api/policy', { method: 'PUT', body: patch }).then(function () { toast('已更新'); p.reload(); }).catch(function (e) { toast(e.message); }); }
+    return h('div', { className: 'cs-policy' + (pol.auto ? ' is-on' : '') },
+      h(M.Icon, { name: pol.auto ? 'bolt' : 'hand', size: 18 }),
+      h('span', null, h('b', null, pol.auto ? '沒有人反對就繼續' : '全部等你決定'),
+        h('span', { className: 'md-meta' }, pol.auto ? '關卡與草稿等 ' + pol.minutes + ' 分鐘，沒有退回、取消或暫緩就自動核准。創作者自己的影片、檢舉與上架審核不受影響；品質檢查未過的成片不會自動上架。' : '智能體送來的關卡與草稿會一直等到你處理。')),
+      h('span', { className: 'cs-policy-r' },
+        pol.auto ? h('label', null, h('span', { className: 'md-sr' }, '等待時間'), h('select', { className: 'md-input', value: pol.minutes, onChange: function (e) { save({ minutes: Number(e.target.value) }); } },
+          [15, 30, 60, 120, 240, 480].map(function (m) { return h('option', { key: m, value: m }, m < 60 ? m + ' 分鐘' : (m / 60) + ' 小時'); }))) : null,
+        h(M.Button, { variant: 'secondary', onClick: function () { save({ auto: !pol.auto }); } }, pol.auto ? '改成全部等我' : '開啟')));
   }
 
   function Detail(p) {
@@ -299,15 +316,17 @@
     var _b = React.useState(false), busy = _b[0], setBusy = _b[1];
     var _pv = React.useState(null), pv = _pv[0], setPv = _pv[1];
     React.useEffect(function () { if (it.type === 'draft') api('/api/draft/' + it.slug).then(setPv).catch(function () {}); }, [it.id]);
-    function act(action, needNote, confirmText) {
+    function act(action, needNote, confirmText, keep) {
       var note = '';
       if (needNote) { note = ask(needNote); if (note === null) return; }
       if (confirmText && !window.confirm(confirmText)) return;
       setBusy(true);
-      api('/api/inbox/act', { method: 'POST', body: { id: it.id, action: action, note: note } }).then(function (r) { toast(r && r.already ? '已經處理過了' : '已處理'); p.done(it.id); })
+      api('/api/inbox/act', { method: 'POST', body: { id: it.id, action: action, note: note } }).then(function (r) { toast(r && r.already ? '已經處理過了' : keep ? (action === 'hold' ? '已暫緩，不會自動繼續' : '已恢復自動繼續') : '已處理'); p.done(it.id, keep); })
         .catch(function (e) { toast(e.message); }).then(function () { setBusy(false); });
     }
     var buttons = [];
+    var holdBtn = (it.type === 'gate' || it.type === 'draft') && (it.auto_at || it.held) ? h(M.Button, { key: 'hold', variant: 'ghost', icon: it.held ? 'resume' : 'pause', disabled: busy,
+      onClick: function () { if (it.held) act('resume', null, null, true); else act('hold', '暫緩的原因（可留白）', null, true); } }, it.held ? '恢復自動繼續' : '暫緩，等我看') : null;
     if (it.type === 'gate') {
       if (it.suggest) buttons.push(h(M.Button, { key: 's', variant: 'primary', icon: 'check', disabled: busy, onClick: function () { act('switch'); } }, it.suggest.label));
       buttons.push(h(M.Button, { key: 'a', variant: it.suggest ? 'secondary' : 'primary', disabled: busy, onClick: function () { act('approve'); } }, it.suggest ? '照原企劃核准' : '核准'));
@@ -328,6 +347,7 @@
       p.mobile ? h('a', { href: '#/inbox', className: 'cs-back-row' }, h(M.Icon, { name: 'back', size: 18 }), '需要你') : null,
       h('div', { className: 'cs-detail-h' }, h('span', { className: 'md-meta' }, it.agent_name + ' · ' + it.kind + ' · 已等 ' + it.wait), h('h2', null, it.title),
         it.reason ? h('span', { className: 'md-meta' }, '理由：' + it.reason) : null, it.project ? h('a', { className: 'md-meta', href: '/studio/board#' + it.project }, '在製作看板打開專案 ' + it.project) : null),
+      it.auto ? h('p', { className: 'cs-note' + (it.held || it.blocker ? ' is-block' : '') }, h(M.Icon, { name: it.held ? 'pause' : it.blocker ? 'alert' : 'bolt', size: 16 }), ' ' + it.auto) : null,
       it.suggest ? h('p', { className: 'cs-note is-block' }, h(M.Icon, { name: 'alert', size: 16 }), h('b', null, ' 製片自己的檢查：'), it.suggest.text) : null,
       it.type === 'blocked' ? h('p', { className: 'cs-note is-block' }, it.summary) : null,
       it.type === 'draft' && pv ? h(Card, { title: '草稿預覽' }, h('b', null, pv.title), h('p', { className: 'md-meta' }, pv.dek),
@@ -341,7 +361,7 @@
         return h('li', { key: i, className: c.ok ? 'is-ok' : 'is-bad' }, h(M.Icon, { name: c.ok ? 'check' : 'alert', size: 16 }), c.text);
       }))) : null,
       it.next ? h(Card, { title: it.type === 'blocked' ? '可以怎麼做' : '如果你核准' }, h('p', { className: 'md-meta' }, it.next)) : null,
-      h('div', { className: 'cs-actions' }, buttons));
+      h('div', { className: 'cs-actions' }, buttons, holdBtn));
   }
   function Summary(p) {
     var s = p.s;
@@ -428,7 +448,7 @@
       api('/api/agents', { method: 'POST', body: Object.assign({ type: 'research' }, f, { weekday: Number(f.weekday) }) })
         .then(function (j) { toast('已新增'); location.hash = '#/agents/' + j.key; }).catch(function (e) { toast(e.message); setBusy(false); });
     }
-    var AUT = { propose: ['只提案', '提出計畫，你同意後才動手'], approve: ['做完等你核准', '做完放進「需要你」，核准後才發布'], publish: ['發布後可撤回', '直接發布，你可以事後撤回'] };
+    var AUT = { propose: ['只提案', '提出計畫，你同意後才動手'], approve: ['做完先給你看', '做完放進「需要你」；沒有人反對就照「需要你」的等待時間發布'], publish: ['發布後可撤回', '直接發布，你可以事後撤回'] };
     return h(React.Fragment, null, h(Top, { title: '新增智能體', back: '#/agents' }),
       h('div', { className: 'cs-new' },
         h('div', { className: 'cs-col' },
@@ -449,7 +469,7 @@
         h(Card, { title: '這位智能體會…', className: 'cs-preview' },
           h('span', { className: 'md-acard-head' }, h(M.AgentGlyph, { icon: 'paper', size: 44 }), h('span', { className: 'md-acard-id' }, h('b', null, f.name || '研究員'), h('span', null, '每週' + '一二三四五六日'[f.weekday] + ' ' + f.time + ' · ' + AUT[f.autonomy][0]))),
           h('ol', { className: 'cs-ol' }, h('li', null, f.theme ? '研究固定主題「' + f.theme + '」' : '從最近 7 天的報導找一個反覆出現的主題'), h('li', null, '讀相關報導的原始來源、Hacker News 與 arXiv（至少 12 個來源）'),
-            h('li', null, '寫 6 節以上、4,000–8,000 字，每個論點附引用'), h('li', null, '自動檢查字數、引用數'), h('li', null, f.autonomy === 'publish' ? '直接發布到「報導」' : '放進「需要你」，你看過才發布')),
+            h('li', null, '寫 6 節以上、4,000–8,000 字，每個論點附引用'), h('li', null, '自動檢查字數、引用數'), h('li', null, f.autonomy === 'publish' ? '直接發布到「報導」' : '放進「需要你」；你沒有反對就自動發布')),
           h('p', { className: 'md-meta' }, '每次約用 Qwen 1–2 小時；GPU 被佔用時順延。'),
           h(M.Button, { variant: 'primary', icon: 'check', onClick: create, disabled: busy }, busy ? '建立中' : '建立'))));
   }

@@ -249,12 +249,16 @@ def test_weekly_video_ready_and_video_covers(site):
     assert r.status_code == 200, r.text                                   # 影片上架後報導頁不能壞
     card = next(a for a in r.json()["articles"] if a["slug"] == slug)
     assert card["video"]["status"] == "ready" and card["video"]["image"].startswith("/media/t/")
+    import json as _j
+    from midea.config import settings as _s
+    pj = _s().workspace / "20261101-000000-aaaaaa" / "project.json"
+    d = _j.loads(pj.read_text()); d["brief"]["source_article"] = slug; pj.write_text(_j.dumps(d))
     todo = n.missing_video_covers()
-    assert "20261101-000000-aaaaaa" in todo and all(not w.startswith("actor:") for w in todo)
+    assert todo == ["20261101-000000-aaaaaa"]                              # 只有報導影片；短片、廣告保留成片畫面
     assert n.make_video_covers(todo) == len(todo)
     from midea.config import settings
     assert (settings().workspace / "20261101-000000-aaaaaa" / "final" / "cover.jpg").is_file()
     assert n.missing_video_covers() == []
-    v = next(x for x in s.cat.versions("20261101-000000-aaaaaa"))
+    v = next(x for x in s.cat.refresh(force=True).videos.values() if x.work == "20261101-000000-aaaaaa")
     assert v.thumb.endswith("final/cover.jpg") and "?v=" in v.image
     assert c.get(v.image).status_code == 200

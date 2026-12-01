@@ -146,3 +146,60 @@ def test_decided_gates_leave_inbox_and_switch_is_idempotent(site):
     left = {i["id"] for i in hub.inbox() if i["type"] == "gate"}
     assert left == {f"gate:{first['project']}:proposal"} or left == set()          # 只剩新建立的那一部（mock 下可能還沒到關卡）
     assert len([d for d in ws.iterdir() if d.name.startswith("2026")]) == 4 + 2 + 1        # 固定 4 部 + 這裡 2 部 + 只新建 1 部
+
+
+def test_no_objection_proceeds_hold_and_owner_projects_wait(site):
+    c, m = site
+    hub = m.st().agents
+    from midea.config import settings
+    ws = settings().workspace
+    now = time.time()
+    for pid, owner, gate, summ in (("20261201-000000-aaaaa1", "", "script", None), ("20261201-000000-aaaaa2", "", "script", None),
+                                   ("20261201-000000-aaaaa3", "0xabc", "script", None), ("20261201-000000-aaaaa4", "", "publish", {"qa": "fail"})):
+        (ws / pid).mkdir(parents=True)
+        (ws / pid / "project.json").write_text(json.dumps({"id": pid, "created": now - 7200, "pipeline": "animated-explainer", "owner": owner,
+            "status": "awaiting_approval", "brief": {"prompt": pid},
+            "gates": {gate: {"status": "awaiting", "at": now - 7200, **({"summary": summ} if summ else {})}}}), encoding="utf-8")
+    pol = hub.policy()
+    assert pol["auto"] and pol["minutes"] == 60
+    items = {i["id"]: i for i in hub.inbox()}
+    a1 = items["gate:20261201-000000-aaaaa1:script"]
+    assert a1["auto_at"] >= pol["since"] + 3600 - 1                            # 剛開啟：從現在起算，不會一部署就核准舊的
+    assert items["gate:20261201-000000-aaaaa3:script"]["auto_at"] is None       # 創作者自己的關卡
+    assert items["gate:20261201-000000-aaaaa4:publish"]["auto_at"] is None and "品質檢查" in items["gate:20261201-000000-aaaaa4:publish"]["auto"]
+    hub.act("gate:20261201-000000-aaaaa2:script", "hold", note="我想看腳本")
+    assert hub.auto_proceed(now + 1800) == []                                   # 還在等待時間內
+    done = hub.auto_proceed(now + 3700)
+    assert done == ["gate:20261201-000000-aaaaa1:script"]                       # 暫緩的、創作者的、QA 未過的都不動
+    p1 = json.loads((ws / "20261201-000000-aaaaa1" / "project.json").read_text())
+    assert p1["gates"]["script"]["status"] == "approved" and p1["gates"]["script"]["by"] == "auto"
+    left = {i["id"]: i for i in hub.inbox()}
+    assert left["gate:20261201-000000-aaaaa2:script"]["held"]
+    hub.act("gate:20261201-000000-aaaaa2:script", "resume")
+    assert hub.auto_proceed(now + 3700) == ["gate:20261201-000000-aaaaa2:script"]
+    with pytest.raises(ValueError):
+        hub.set_policy({"minutes": 7})
+    hub.set_policy({"auto": False})
+    assert all(i["auto_at"] is None for i in hub.inbox())
+
+
+def test_drafts_auto_publish_without_objection(site):
+    c, m = site
+    s = m.st()
+    s.agents.set_config("news", {"autonomy": "approve"})
+    s.news.run_daily(DAY)
+    drafts = [i for i in s.agents.inbox() if i["type"] == "draft"]
+    assert len(drafts) == 5 and all(i["auto_at"] is None and "自我檢查" in i["auto"] for i in drafts)   # mock 只有 1 個來源：不自動發布
+    src = json.dumps([{"url": f"https://example.com/{k}", "source": "x"} for k in range(3)])
+    with s.news.s.tx() as cx:
+        cx.execute("UPDATE article SET sources=? WHERE status='draft'", (src,))
+    drafts = [i for i in s.agents.inbox() if i["type"] == "draft"]
+    assert all(i["auto_at"] and "自動發布" in i["auto"] for i in drafts)
+    s.agents.act(drafts[0]["id"], "reject", note="不要")
+    out = s.agents.auto_proceed(time.time() + 3 * 3600)
+    assert len(out) == 4 and not [i for i in s.agents.inbox() if i["type"] == "draft"]
+    admin = _admin(c, m)
+    assert admin.put("/studio/api/policy", json={"minutes": 30}, headers=H).json()["minutes"] == 30
+    assert admin.get("/studio/api/inbox", headers=H).json()["policy"]["minutes"] == 30
+    viewer = _user(c, "viewer2", kyc=1)
+    assert viewer.put("/studio/api/policy", json={"auto": False}, headers=H).status_code == 403

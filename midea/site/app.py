@@ -189,6 +189,7 @@ async def _start():
                 if n % 60 == 0:
                     asyncio.get_running_loop().run_in_executor(None, s.news.tick)   # 06:00 每日報導、週一 06:30 報導影片
                     asyncio.get_running_loop().run_in_executor(None, s.agents.sample_gpu)
+                    asyncio.get_running_loop().run_in_executor(None, s.agents.auto_proceed)   # 沒有人反對就繼續
                     await asyncio.to_thread(s.prog.ensure)
                     from . import studio
                     if await asyncio.to_thread(studio.queue_listings, s):

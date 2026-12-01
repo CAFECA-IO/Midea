@@ -198,8 +198,8 @@ class Catalog:
             m = _SUFFIX.search(stem)
             length = (m.group(1) + "s") if m else ""
             aspect = m.group(2).replace("x", ":") if m else (brief.get("aspect") or "16:9")
-            cover = root / "final" / "cover.jpg"                 # AI cover (美術) wins over the frame grab
-            thumb = cover if cover.is_file() else root / (it.get("thumbnail") or "")
+            cover = root / "final" / "cover.jpg"                 # 報導影片用美術畫的封面；短片、廣告保留成片畫面
+            thumb = cover if cover.is_file() and brief.get("source_article") else root / (it.get("thumbnail") or "")
             sub = " · ".join(x for x in [kind, brand] if x)
             out.append(Video(id=_vid(d["id"], rel), work=d["id"], title=title, subtitle=sub, kind=kind,
                              duration=_probe(root / rel, self._dur_cache), aspect=aspect, length=length,

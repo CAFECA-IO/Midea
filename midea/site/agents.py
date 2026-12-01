@@ -42,10 +42,14 @@ CREATE TABLE IF NOT EXISTS agent_count (agent TEXT NOT NULL, day TEXT NOT NULL, 
   PRIMARY KEY (agent, day, kind));
 CREATE TABLE IF NOT EXISTS agent_event (id INTEGER PRIMARY KEY, agent TEXT NOT NULL, level TEXT NOT NULL, message TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS agent_event_a ON agent_event(agent, at);
+CREATE TABLE IF NOT EXISTS agent_hold (item TEXT PRIMARY KEY, by TEXT, note TEXT, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS gpu_sample (at REAL PRIMARY KEY, total_gb REAL, used_gb REAL, foreign_gb REAL, procs TEXT);
 """
 
-AUTONOMY = {"propose": "只提案", "approve": "做完等你核准", "publish": "發布後可撤回"}
+AUTONOMY = {"propose": "只提案", "approve": "做完先給你看", "publish": "發布後可撤回"}
+# 沒有人反對就繼續：關卡與草稿等 `minutes` 分鐘，管理者沒有退回、取消或「暫緩」就自動核准，工作不因為沒人上線而停下。
+POLICY = {"auto": True, "minutes": 60}
+POLICY_MINUTES = (15, 30, 60, 120, 240, 480)
 STATES = {"work": "工作中", "done": "完成", "idle": "待命", "wait": "等你決定", "block": "受阻", "paused": "暫停"}
 NEWS_PIPELINES = {"animated-explainer", "motion-graphics", "documentary-montage", "hybrid"}
 
@@ -65,7 +69,7 @@ BUILTIN: dict[str, dict] = {
                 rules=["不畫真人、不放文字與商標", "封面沒畫成每 30 分鐘再試，只補最近 7 天"]),
     "producer": dict(name="製片", role="依製作管線把企劃做成影片", icon="film", type="producer", autonomy="approve",
                      tools=["13 條製作管線", "H3 影片", "VoxCPM", "ACE-Step"], gpu="H3 40 GB 等", handoff=["你（關卡）", "節目編排"],
-                     pausable=False, assign=True, rules=["每個關卡等你核准", "新聞解說片用 animated-explainer"]),
+                     pausable=False, assign=True, rules=["每個關卡先給你看；沒有人反對就照「需要你」的等待時間繼續", "品質檢查未過的成片不會自動上架", "新聞解說片用 animated-explainer"]),
     "picker": dict(name="選片編輯", role="每週一選兩篇報導做成影片：編輯選、觀眾選", icon="star", type="picker",
                    autonomy="publish", tools=["Qwen", "讀者反饋"], gpu="Qwen 24 GB", handoff=["製片"], pausable=True,
                    rules=["觀眾選：做成影片 ×3 + 想看續作 ×2 + 問題 +1 + 有幫助 ×0.5 + 讀完 / 100", "匿名反應最多 30%"]),
@@ -178,8 +182,56 @@ class AgentHub:
 
     def keys(self) -> list[str]:
         extra = [r["key"] for r in self.s.q("SELECT key, data FROM agent_config ORDER BY key")
-                 if r["key"] not in BUILTIN and json.loads(r["data"]).get("type")]
+                 if r["key"] not in BUILTIN and not r["key"].startswith("_") and json.loads(r["data"]).get("type")]
         return ORDER + extra
+
+    # ------------------------------------------------------------ "no objection → proceed" policy
+    def policy(self) -> dict:
+        r = self.s.one("SELECT data FROM agent_config WHERE key='_policy'")
+        if not r:                                # first use: start the clock now, so a deploy does not approve old items at once
+            with self.s.tx() as c:
+                c.execute("INSERT OR IGNORE INTO agent_config(key, data, updated) VALUES('_policy',?,?)",
+                          (json.dumps(POLICY | {"since": time.time()}), time.time()))
+            r = self.s.one("SELECT data FROM agent_config WHERE key='_policy'")
+        return POLICY | json.loads(r["data"])
+
+    def set_policy(self, patch: dict) -> dict:
+        cur = self.policy()
+        new = cur | {k: patch[k] for k in ("auto", "minutes") if k in patch}
+        new["auto"] = bool(new["auto"])
+        if new["auto"] and not cur["auto"]:
+            new["since"] = time.time()           # turning it back on does not approve what waited while it was off
+        if int(new["minutes"]) not in POLICY_MINUTES:
+            raise ValueError("等待時間只能是 " + "、".join(str(m) for m in POLICY_MINUTES) + " 分鐘")
+        new["minutes"] = int(new["minutes"])
+        with self.s.tx() as c:
+            c.execute("INSERT INTO agent_config(key, data, updated) VALUES('_policy',?,?) ON CONFLICT(key) DO UPDATE SET "
+                      "data=excluded.data, updated=excluded.updated", (json.dumps(new), time.time()))
+        self.event("producer", "沒有反對就繼續：" + (f"開，等 {new['minutes']} 分鐘" if new["auto"] else "關，全部等你決定"))
+        return new
+
+    def _holds(self) -> dict[str, dict]:
+        return {r["item"]: dict(r) for r in self.s.q("SELECT * FROM agent_hold")}
+
+    def _unhold(self, item_id: str) -> None:
+        with self.s.tx() as c:
+            c.execute("DELETE FROM agent_hold WHERE item=?", (item_id,))
+
+    def auto_proceed(self, now: float | None = None) -> list[str]:
+        """Approve gates and publish drafts whose objection window has passed. Called every minute by the site."""
+        now = now or time.time()
+        done = []
+        for it in self.inbox():
+            if not it.get("auto_at") or it["auto_at"] > now:
+                continue
+            action = "publish" if it["type"] == "draft" else "approve"
+            try:
+                self.act(it["id"], action, by="auto")
+                done.append(it["id"])
+                self.event(it["agent"], f"沒有人反對，{self.policy()['minutes']} 分鐘後自動{'發布' if action == 'publish' else '核准'}：{it['title']}（{it['kind']}）")
+            except Exception as e:  # noqa: BLE001
+                self.event(it["agent"], f"自動{'發布' if action == 'publish' else '核准'}失敗：{it['title']}：{e}", "warn")
+        return done
 
     def meta(self, key: str) -> dict:
         if key in BUILTIN:
@@ -508,9 +560,11 @@ class AgentHub:
                 checks, suggest = _project_checks(p)
                 title = brief.get("news_title") or _article_title(self, brief.get("source_article")) or (brief.get("prompt") or p["id"])[:40]
                 kind = {"editor": "每週影片（編輯選）", "audience": "每週影片（觀眾選）"}.get(brief.get("news_pick") or "", "影片")
+                summ = _gate_summary(p, g)
+                blocker = "品質檢查未通過，不會自動上架；請看過再決定" if g == "publish" and isinstance(summ, dict) and summ.get("qa") == "fail" else None
                 items.append({"id": f"gate:{p['id']}:{g}", "type": "gate", "agent": "producer", "title": title,
                               "kind": f"{_GATE.get(g, g)}關卡 · {kind}", "since": rec.get("at") or p.get("created", time.time()),
-                              "project": p["id"], "gate": g, "pipeline": p.get("pipeline"), "summary": _gate_summary(p, g),
+                              "project": p["id"], "gate": g, "pipeline": p.get("pipeline"), "summary": summ, "blocker": blocker,
                               "reason": brief.get("news_note"), "checks": checks, "suggest": suggest,
                               "next": "製片開始做下一個階段；下一個關卡完成後會再回到這裡。", "owner": p.get("owner") or ""})
         if self.news:
@@ -538,6 +592,22 @@ class AgentHub:
             items.append({"id": f"blocked:{r['agent']}", "type": "blocked", "agent": r["agent"], "title": f"{self.meta(r['agent'])['name']}受阻",
                           "kind": "受阻", "since": r["since"], "summary": r["reason"],
                           "next": "不需要核准。可以等它自動重試，或通知佔用 GPU 的行程的負責人；Midea 不會停掉不是自己啟動的行程。"})
+        pol, holds = self.policy(), self._holds()
+        for i in items:
+            i["auto_at"], i["auto"] = None, None
+            if i["type"] not in ("gate", "draft") or i.get("owner"):     # 創作者自己的關卡由創作者決定
+                continue
+            if i["type"] == "draft" and not i.get("blocker") and any(not c.get("ok") for c in i.get("checks") or []):
+                i["blocker"] = "自我檢查有項目未通過，不會自動發布；請看過再決定"
+            if i["id"] in holds:
+                i["auto"] = "已暫緩：等你決定，不會自動繼續"
+                i["held"] = True
+            elif i.get("blocker"):
+                i["auto"] = i["blocker"]
+            elif pol["auto"]:
+                i["auto_at"] = max(i["since"], float(pol.get("since") or 0)) + pol["minutes"] * 60
+                verb = "發布" if i["type"] == "draft" else "核准"
+                i["auto"] = f"沒有人反對的話，{_day_clock(i['auto_at'])} 自動{verb}"
         for i in items:
             i["wait"] = _ago(i["since"])
             i["late"] = time.time() - i["since"] > 86400
@@ -569,12 +639,21 @@ class AgentHub:
     # ------------------------------------------------------------ actions on inbox items
     def act(self, item_id: str, action: str, note: str = "", by: str = "") -> dict:
         kind, _, rest = item_id.partition(":")
+        if action == "hold" and kind in ("gate", "draft"):
+            with self.s.tx() as c:
+                c.execute("INSERT OR REPLACE INTO agent_hold(item, by, note, at) VALUES(?,?,?,?)", (item_id, by, note, time.time()))
+            self.event("producer" if kind == "gate" else "news", f"暫緩自動繼續：{item_id}" + (f"（{note}）" if note else ""))
+            return {"ok": True, "held": True}
+        if action == "resume" and kind in ("gate", "draft"):
+            self._unhold(item_id)
+            return {"ok": True, "held": False}
+        self._unhold(item_id)
         if kind == "gate":
             pid, _, gate = rest.rpartition(":")
             return _gate_action(self, pid, gate, action, note, by)
         if kind == "draft" and self.news:
             if action == "publish":
-                self.news.set_status(rest, "live", f"{by} 核准發布")
+                self.news.set_status(rest, "live", "沒有人反對，自動發布" if by == "auto" else f"{by} 核准發布")
                 with self.s.tx() as c:
                     c.execute("UPDATE article SET day=? WHERE slug=? AND kind='report'", (now_local().date().isoformat(), rest))
                 self.event("research" if rest else "news", f"已發布：{rest}")

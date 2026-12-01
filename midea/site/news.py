@@ -400,7 +400,7 @@ class Newsroom:
 
     # ------------------------------------------------------------ video covers
     def missing_video_covers(self) -> list[str]:
-        """Published official videos (projects without an owner) whose `final/` has no AI cover yet."""
+        """Published news videos (made from an article) whose `final/` has no AI cover yet."""
         if not self.cat or not self.cover_dir:
             return []
         out, ws = [], settings().workspace
@@ -412,7 +412,7 @@ class Newsroom:
                 d = json.loads((root / "project.json").read_text(encoding="utf-8"))
             except Exception:  # noqa: BLE001
                 continue
-            if d.get("owner"):                                 # 創作者自己的作品不替換縮圖
+            if d.get("owner") or not (d.get("brief") or {}).get("source_article"):   # 只畫報導影片；短片、廣告用成片畫面
                 continue
             out.append(work)
         return out
@@ -570,7 +570,7 @@ class Newsroom:
             raise RuntimeError("五篇都沒有寫成")
         r.step("自動檢查", "圖的數字出自來源、同一張圖不混用單位、深度分析字數足夠、程式碼摘錄逐字相符")
         pub = self.autonomy() == "publish"
-        r.step("上架" if pub else "送你看過", "直接上架（發布後可撤回）" if pub else "放進「需要你」，你核准後才上架")
+        r.step("上架" if pub else "送你看過", "直接上架（發布後可撤回）" if pub else "放進「需要你」；沒有人反對就自動上架")
         st = r.step("交給美術", f"{len(made)} 篇封面", "ok")
         covers = self.make_covers([m["slug"] for m in made])
         r.update(st, desc=f"{len(made)} 篇封面 → 美術；畫好 {covers} 張" + ("" if covers == len(made) else "，其餘每 30 分鐘再試"))
@@ -1020,7 +1020,7 @@ class Newsroom:
                           "score": ed[a["id"]]["total"] if who == "editor" else fb[a["id"]]["score"]})
             r.step("編輯選" if who == "editor" else "觀眾選", f"《{a['title']}》· {note}")
         if picks:
-            r.step("交給製片", f"{len(picks)} 個製作專案，停在第一個關卡等你核准")
+            r.step("交給製片", f"{len(picks)} 個製作專案；每個關卡沒有人反對就自動繼續")
         return {"week": f"{start.isoformat()}–{end.isoformat()}", "picks": picks, "considered": len(arts)}
 
     def editor_scores(self, arts: list) -> dict[int, dict]:

@@ -148,7 +148,7 @@ class Researcher:
             day = now_local().date()
             cand = {"kind": "report", "title": art["title"], "url": f"midea:research:{self.key}:{int(time.time())}", "source": name}
             m = self.n.publish(day, cand, "report", art, {}, rank=90, status="live" if pub else "draft")
-            r.step("發布" if pub else "送你看過", "直接發布（發布後可撤回）" if pub else "放進「需要你」，你核准後才發布")
+            r.step("發布" if pub else "送你看過", "直接發布（發布後可撤回）" if pub else "放進「需要你」；沒有人反對就自動發布")
             covers = self.n.make_covers([m["slug"]])
             r.step("封面", "完成" if covers else "GPU 不足，之後每 30 分鐘再試", "ok" if covers else "warn")
             r.summary = f"《{_clean(art['title'])}》{chars:,} 字 · " + ("已發布" if pub else "等你看過")

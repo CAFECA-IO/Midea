@@ -196,3 +196,13 @@ h2 { font-size: 15px; line-height: 22px; }
   .cs-top-r { margin-left: 0; width: 100%; }
   h1 { font-size: 20px; line-height: 28px; }
 }
+
+/* 沒有人反對就繼續 */
+.cs-policy { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md);
+  background: var(--surface); border: 1px solid var(--line); }
+.cs-policy.is-on { border-color: var(--amber); background: var(--amber-soft); }
+.cs-policy.is-on > .md-icon { color: var(--amber-text); }
+.cs-policy > span:nth-child(2) { display: flex; flex-direction: column; gap: 2px; flex: 1 1 320px; min-width: 0; }
+.cs-policy-r { display: flex; align-items: center; gap: var(--space-2); }
+.cs-policy select.md-input { min-height: var(--touch-min); }
+.cs-note .md-icon { display: inline-block; vertical-align: -3px; }
