@@ -58,7 +58,7 @@ BUILTIN: dict[str, dict] = {
     "news": dict(name="晨報記者", role="每天寫 5 篇深度報導（新聞、GitHub、論文）", icon="news", type="news",
                  autonomy="publish", tools=["RSS", "Hacker News", "GitHub API", "arXiv", "網頁讀取", "Qwen"], gpu="Qwen 24 GB",
                  handoff=["美術（封面）", "讀者"], pausable=True, assign=True,
-                 rules=["每天 5 篇；至少 1 GitHub、1 論文", "圖的數字必須出自來源；同一張圖不混用單位", "深度分析 ≥ 1,500 字",
+                 rules=["每天 5 篇；至少 1 GitHub、1 論文", "每篇先定敘事框架：寫給誰、回答什麼、讀完可以做什麼，每節一個重點", "寫完逐段審稿並校正簡體字、金額、重複句；沒過就送你看過", "圖的數字必須出自來源；同一張圖不混用單位", "深度分析 ≥ 1,500 字",
                         "14 天內不重寫同一來源", "想看續作 ≥ 20 → 隔天寫續作"]),
     "research": dict(name="研究員", role="每週寫一份 5,000–8,000 字的專題研究", icon="paper", type="research",
                      autonomy="approve", tools=["網頁讀取", "Hacker News", "arXiv", "Qwen"], gpu="Qwen 24 GB",
@@ -574,8 +574,7 @@ class AgentHub:
                 items.append({"id": f"draft:{a['slug']}", "type": "draft", "agent": body.get("agent") or ("research" if a["kind"] == "report" else "news"),
                               "title": a["title"], "kind": "發布前看過 · " + ("研究報告" if a["kind"] == "report" else "報導"),
                               "since": a["created"], "slug": a["slug"], "summary": a["dek"],
-                              "checks": [{"ok": True, "text": f"{chars:,} 字、{len(body.get('sections') or [])} 節"},
-                                         {"ok": len(json.loads(a["sources"])) >= 3, "text": f"{len(json.loads(a['sources']))} 個來源"}],
+                              "checks": _draft_checks(body, json.loads(a["sources"]), chars),
                               "next": "發布到網站（報導頁與首頁）；之後可以撤回。"})
         if self.com:
             for r in self.com.reviews("open"):
@@ -759,6 +758,14 @@ def _gate_action(h: AgentHub, pid: str, gate: str, action: str, note: str, by: s
         h.event("producer", f"取消製作：{pid}" + (f"（{note}）" if note else ""), "warn")
         return {"ok": True}
     raise ValueError("這個動作不適用")
+
+
+def _draft_checks(body: dict, sources: list, chars: int) -> list[dict]:
+    from . import news_quality as Q
+    if body.get("frame") or body.get("quality"):
+        return Q.checks(body, sources)
+    return [{"ok": True, "text": f"{chars:,} 字、{len(body.get('sections') or [])} 節"},
+            {"ok": len(sources) >= 3, "text": f"{len(sources)} 個來源"}]
 
 
 def _relink_article(h: AgentHub, pid: str, slug: str | None) -> None:

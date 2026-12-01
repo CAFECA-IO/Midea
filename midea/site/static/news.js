@@ -100,6 +100,7 @@
       secs.map(function (sec, i) {
         return h('section', { key: i, className: 'art-sec', 'aria-labelledby': 'sec-' + i },
           h('h2', { id: 'sec-' + i, className: 'art-sec-h' }, sec.heading),
+          sec.point ? h('p', { className: 'art-sec-point' }, sec.point) : null,
           (sec.paragraphs || []).map(function (t) { return P(t, n++); }));
       }),
       code.length ? h('section', { className: 'art-sec', 'aria-labelledby': 'code-h' }, h('h2', { id: 'code-h', className: 'art-sec-h' }, '程式碼導讀'),
@@ -107,6 +108,7 @@
           return h(M.CodeExcerpt, { key: i, path: c.path, lang: c.lang, code: c.snippet, note: c.note,
             href: repo ? repo.url + '/blob/HEAD/' + c.path : null });
         })) : null,
+      b.use ? h(M.ArticleTakeaway, { use: b.use, compact: true, title: '讀完你可以' }) : null,
       b.follow && b.follow.length ? h('div', { className: 'art-follow' }, h('b', null, '接下來追蹤'),
         h('ul', null, b.follow.map(function (f, i) { return h('li', { key: i }, f); })),
         h('span', { className: 'md-meta' }, '想看哪一個？按「想看續作」或在下方提問，+1 多的會寫成續作。')) : null);
@@ -255,7 +257,8 @@
       d.sequel_of ? h('p', { className: 'md-meta' }, '續作 · ', d.body.readers ? '依 ' + d.body.readers + ' 位讀者的「想看續作」 · ' : '', '原文：', h('a', { href: '/news/' + d.sequel_of.slug }, d.sequel_of.title)) : null,
       h('span', { className: 'md-meta' }, 'Midea 報導 · ' + d.date_label + ' ' + d.published + ' · 閱讀 ' + d.minutes + ' 分鐘 · ' + d.sources.length + ' 個來源'),
       h(M.SourceList, { sources: d.sources }),
-      h(M.ArticleCover, { image: d.cover, alt: '' }));
+      h(M.ArticleCover, { image: d.cover, alt: '' }),
+      d.body && d.body.use ? h(M.ArticleTakeaway, { use: d.body.use, question: (d.body.frame || {}).question }) : null);
     var rail = h('aside', { className: 'art-rail', 'aria-label': '回饋與接下來' },
       h('div', { className: 'art-card' }, h('b', null, '你覺得這篇？'), reacts,
         h('span', { className: 'md-meta' }, '不用登入也可以按 · 你的反應會決定之後寫什麼、做什麼影片')),

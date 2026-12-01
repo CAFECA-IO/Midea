@@ -123,11 +123,22 @@ class Researcher:
                      items=[{"title": s_["source"], "meta": f"[{s_['n']}]", "state": "ok"} for s_ in pack.sources[:24]])
             st = r.step("寫報告", "Qwen 撰寫中…", "run")
             if is_mock():
+                from . import news_quality as Q
                 art = _mock_report(plan)
+                fr = Q.mock_frame(art["title"])
+                for sec in art.get("sections") or []:
+                    sec.setdefault("point", (sec.get("paragraphs") or [""])[0][:60])
+                art.setdefault("use", {"for": fr["reader"], "takeaway": fr["takeaway"], "do": fr["use"]})
+                art["frame"] = {k: fr[k] for k in ("reader", "question", "takeaway", "use", "beats")}
+                art["quality"] = {"lint": Q.lint(art), "critic_ok": True, "problems": [], "ok": not Q.lint(art)}
             else:
                 min_c, max_c = int(c.get("min_chars", 4000)), int(c.get("max_chars", 8000))
-                sys = REPORT_SYSTEM.format(min_chars=min_c, max_chars=max_c)
-                payload = {"theme": plan.get("theme"), "question": plan.get("question"), "SOURCE": pack.text()}
+                from . import news_quality as Q
+                source = pack.text()
+                frame = Q.plan_frame(_ask, "研究報告", str(plan.get("theme") or ""), str(plan.get("question") or ""), source,
+                                     c.get("instructions") or "")
+                sys = REPORT_SYSTEM.format(min_chars=min_c, max_chars=max_c) + Q.FRAME_RULES
+                payload = {"theme": plan.get("theme"), "question": plan.get("question"), "FRAME": frame, "SOURCE": source}
                 if c.get("instructions"):
                     payload["EDITOR_NOTE"] = c["instructions"]
                 user = json.dumps(payload, ensure_ascii=False)
@@ -135,6 +146,7 @@ class Researcher:
                 probs = check_report(art, min_c)
                 if probs:
                     art = _ask("research_write", sys, user + "\n\nThe previous draft had problems: " + "; ".join(probs) + ". Fix them.", max_tokens=24000)
+                art = self.n._calibrate(art, frame, "report", sys, user, source, max_tokens=24000, task="research_write")
                 art = _spaced(art)
             probs = check_report(art, int(c.get("min_chars", 4000)) if not is_mock() else 0)
             chars = sum(len(str(x)) for sec in art.get("sections") or [] for x in sec.get("paragraphs") or [])
@@ -147,6 +159,8 @@ class Researcher:
             pub = c.get("autonomy") == "publish"
             day = now_local().date()
             cand = {"kind": "report", "title": art["title"], "url": f"midea:research:{self.key}:{int(time.time())}", "source": name}
+            if pub and (art.get("quality") or {}).get("ok") is False:
+                pub = False                                      # 審稿沒過：送你看過
             m = self.n.publish(day, cand, "report", art, {}, rank=90, status="live" if pub else "draft")
             r.step("發布" if pub else "送你看過", "直接發布（發布後可撤回）" if pub else "放進「需要你」；沒有人反對就自動發布")
             covers = self.n.make_covers([m["slug"]])

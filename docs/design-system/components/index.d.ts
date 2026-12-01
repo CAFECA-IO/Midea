@@ -187,6 +187,10 @@ export declare function ArticleCover(props: ArticleCoverProps): React.ReactEleme
 export interface CodeExcerptProps { path: string; code: string; lang?: string; note?: string; href?: string | null }
 export declare function CodeExcerpt(props: CodeExcerptProps): React.ReactElement;
 
+// v6 — 報導的敘事框架
+export interface ArticleTakeawayProps { use: { for?: string; takeaway?: string; do?: string[] }; question?: string; compact?: boolean; title?: string }
+export declare function ArticleTakeaway(props: ArticleTakeawayProps): React.ReactElement | null;
+
 // v5 — 智能體後台
 export type AgentState = "work" | "done" | "idle" | "wait" | "block" | "paused";
 export interface AgentGlyphProps { icon?: IconName; size?: number; tone?: AgentState | null }
@@ -223,6 +227,6 @@ declare global { interface Window { Midea: { Logo: typeof Logo; Icon: typeof Ico
   TopicHeader: typeof TopicHeader; ScheduleDay: typeof ScheduleDay; ScheduleWeek: typeof ScheduleWeek;
   KindChip: typeof KindChip; ArticleFigure: typeof ArticleFigure; ArticleTile: typeof ArticleTile; ArticleReactions: typeof ArticleReactions;
   FollowupMeter: typeof FollowupMeter; QuizCard: typeof QuizCard; SourceList: typeof SourceList;
-  ArticleCover: typeof ArticleCover; CodeExcerpt: typeof CodeExcerpt;
+  ArticleCover: typeof ArticleCover; CodeExcerpt: typeof CodeExcerpt; ArticleTakeaway: typeof ArticleTakeaway;
   AgentGlyph: typeof AgentGlyph; AgentStatus: typeof AgentStatus; AgentCard: typeof AgentCard; RunTrace: typeof RunTrace;
   InboxItem: typeof InboxItem; GpuBar: typeof GpuBar; AgentTimeline: typeof AgentTimeline } } }

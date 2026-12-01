@@ -568,7 +568,10 @@ class Newsroom:
         r.update(st, state="ok" if made else "warn")
         if not made:
             raise RuntimeError("五篇都沒有寫成")
-        r.step("自動檢查", "圖的數字出自來源、同一張圖不混用單位、深度分析字數足夠、程式碼摘錄逐字相符")
+        held = [m for m in made if m.get("status") == "draft"]
+        r.step("自動檢查", "每篇先定敘事框架（讀者、問題、讀完可以做什麼、每節一個重點），寫完逐段審稿、校正簡體字、金額與重複句；"
+               "圖的數字出自來源、同一張圖不混用單位、程式碼摘錄逐字相符" + (f"；{len(held)} 篇沒通過，送你看過" if held else ""),
+               "warn" if held else "ok")
         pub = self.autonomy() == "publish"
         r.step("上架" if pub else "送你看過", "直接上架（發布後可撤回）" if pub else "放進「需要你」；沒有人反對就自動上架")
         st = r.step("交給美術", f"{len(made)} 篇封面", "ok")
@@ -730,12 +733,23 @@ class Newsroom:
 
     def write(self, c: dict, template: str, angle: str, query: str | None = None) -> dict:
         if is_mock():
+            from . import news_quality as Q
             from .news_fixtures import article_for
-            return article_for(c["title"], template)
+            art = Q.fix_text(article_for(c["title"], template))
+            fr = Q.mock_frame(art["title"])
+            for sec, b in zip(art.get("sections") or [], fr["beats"] * 3):
+                sec.setdefault("point", (sec.get("paragraphs") or [b["point"]])[0][:60])
+            art.setdefault("use", {"for": fr["reader"], "takeaway": fr["takeaway"], "do": fr["use"]})
+            art["frame"] = {k: fr[k] for k in ("reader", "question", "takeaway", "use", "beats")}
+            art["quality"] = {"lint": Q.lint(art), "critic_ok": True, "problems": [], "ok": not Q.lint(art)}
+            return art
+        from . import news_quality as Q
         pack = self.dossier(c, query)
         source = pack.text()
-        sys = WRITE_SYSTEM.format(template=TEMPLATES[template]["name"], fit=TEMPLATES[template]["fit"], schema=SCHEMAS[template])
-        payload = {"angle": angle, "kind": KINDS[c["kind"]], "title": c["title"], "SOURCE": source}
+        # 1. 先定敘事框架：讀者、問題、結論、讀完可以做什麼、每一節要傳遞的一件事
+        frame = Q.plan_frame(_ask, KINDS[c["kind"]], c["title"], angle, source, self.instructions("news"))
+        sys = WRITE_SYSTEM.format(template=TEMPLATES[template]["name"], fit=TEMPLATES[template]["fit"], schema=SCHEMAS[template]) + Q.FRAME_RULES
+        payload = {"angle": angle, "kind": KINDS[c["kind"]], "title": c["title"], "FRAME": frame, "SOURCE": source}
         if self.instructions("news"):
             payload["EDITOR_NOTE"] = self.instructions("news")
         user = json.dumps(payload, ensure_ascii=False)
@@ -750,12 +764,33 @@ class Newsroom:
                 art = fixed
             else:
                 art["figure"] = _numberless_figure(art, template)
+        # 2. 文字校正與逐段審稿；沒過就帶著意見重寫一次
+        art = self._calibrate(art, frame, template, sys, user, source)
         art["code"] = [x for x in (art.get("code") or []) if isinstance(x, dict) and _verbatim(x.get("snippet"), source)][:3]
         art = _spaced({k: v for k, v in art.items() if k != "code"}) | {"code": art["code"]}
         problems = validate(art, template)
         if problems:
             raise ValueError("; ".join(problems))
         art["sources"] = pack.sources
+        return art
+
+    def _calibrate(self, art: dict, frame: dict, template: str, sys: str, user: str, source: str, max_tokens: int = 12000,
+                   task: str = "news_write") -> dict:
+        from . import news_quality as Q
+        art = Q.fix_text(art)
+        lint, rev = Q.lint(art), Q.critique(_ask, frame, art)
+        if lint or not rev["ok"]:
+            notes = lint + rev["problems"] + rev["notes"]
+            again = _ask(task, sys, user + "\n\nThe copy chief returned the draft. Fix every point and keep what works:\n- "
+                         + "\n- ".join(notes), max_tokens=max_tokens)
+            again = Q.fix_text(again)
+            if not validate(again, template) and not _figure_issue(again.get("figure"), source):
+                lint2, rev2 = Q.lint(again), Q.critique(_ask, frame, again)
+                if len(lint2) + len(rev2["problems"]) <= len(lint) + len(rev["problems"]):
+                    art, lint, rev = again, lint2, rev2
+        art["frame"] = {k: frame.get(k) for k in ("reader", "question", "takeaway", "use", "beats")}
+        art["quality"] = {"lint": lint, "critic_ok": rev["ok"], "problems": rev["problems"][:6],
+                          "ok": not lint and rev["ok"]}
         return art
 
     def dossier(self, c: dict, query: str | None):
@@ -780,6 +815,8 @@ class Newsroom:
 
     def publish(self, day: date, c: dict, template: str, art: dict, fit: dict, rank: int, status: str | None = None) -> dict:
         status = status or ("live" if self.autonomy("news") == "publish" else "draft")
+        if status == "live" and (art.get("quality") or {}).get("ok") is False:
+            status = "draft"                     # 審稿或校正沒過：進「需要你」，不自動上架
         slug = f"{day.isoformat()}-{hashlib.sha1((c.get('url') or c['title']).encode()).hexdigest()[:6]}"
         cited = [x for x in (art.get("sources") or []) if isinstance(x, dict) and x.get("url")]
         sources = cited[:8] if cited else [{"title": c["title"], "url": c.get("url", ""), "source": c.get("source", "")}]
@@ -797,7 +834,7 @@ class Newsroom:
             aid = cx.execute("SELECT id FROM article WHERE slug=?", (slug,)).fetchone()["id"]
             for q in c.get("answers") or []:
                 cx.execute("UPDATE article_question SET answered_in=? WHERE id=?", (aid, q))
-        return {"slug": slug, "template": template}
+        return {"slug": slug, "template": template, "status": status}
 
     # ------------------------------------------------------------ reading
     def get(self, slug: str) -> Any:
@@ -823,7 +860,7 @@ class Newsroom:
             d["sequel_of"] = dict(o) if o else None
         if full:
             body = json.loads(a["body"])
-            d |= {"body": body, "figure": news_svg.render(fig), "figure_spec": fig}
+            d |= {"body": {k: v for k, v in body.items() if k != "quality"}, "figure": news_svg.render(fig), "figure_spec": fig}
             mine = [r["kind"] for r in self.s.q("SELECT kind FROM article_react WHERE article=? AND viewer=?", (a["id"], viewer))] if viewer else []
             d["mine"] = mine
             quiz = body.get("quiz")

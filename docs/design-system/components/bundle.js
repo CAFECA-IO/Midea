@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"Midea","components":[{"name":"Logo"},{"name":"Icon"},{"name":"Button"},{"name":"SignInButton"},{"name":"SearchField"},{"name":"SegmentedTabs"},{"name":"SiteHeader"},{"name":"SiteFooter"},{"name":"Badge"},{"name":"Tag"},{"name":"ProgressBar"},{"name":"SectionHeader"},{"name":"BentoGrid"},{"name":"VideoTile"},{"name":"ThemeTile"},{"name":"RankTile"},{"name":"RankRow"},{"name":"DaySlot"},{"name":"ActorCard"},{"name":"InfluenceTag"},{"name":"ViewerCount"},{"name":"ReactionBar"},{"name":"LiveReactions"},{"name":"PollCard"},{"name":"LivePlayer"},{"name":"VideoPlayer"},{"name":"VideoMeta"},{"name":"AIDisclosure"},{"name":"SignInDialog"},{"name":"AccountMenu"},{"name":"Skeleton"},{"name":"EmptyState"},{"name":"TopicBento"},{"name":"BottomNav"},{"name":"ChatPanel"},{"name":"WishCard"},{"name":"WishComposer"},{"name":"AskActor"},{"name":"AnswerTile"},{"name":"TopicHeader"},{"name":"ScheduleDay"},{"name":"ScheduleWeek"},{"name":"KindChip"},{"name":"ArticleFigure"},{"name":"ArticleTile"},{"name":"ArticleReactions"},{"name":"FollowupMeter"},{"name":"QuizCard"},{"name":"SourceList"},{"name":"ArticleCover"},{"name":"CodeExcerpt"},{"name":"AgentGlyph"},{"name":"AgentStatus"},{"name":"AgentCard"},{"name":"RunTrace"},{"name":"InboxItem"},{"name":"GpuBar"},{"name":"AgentTimeline"}]} */
+/* @ds-bundle: {"format":4,"namespace":"Midea","components":[{"name":"Logo"},{"name":"Icon"},{"name":"Button"},{"name":"SignInButton"},{"name":"SearchField"},{"name":"SegmentedTabs"},{"name":"SiteHeader"},{"name":"SiteFooter"},{"name":"Badge"},{"name":"Tag"},{"name":"ProgressBar"},{"name":"SectionHeader"},{"name":"BentoGrid"},{"name":"VideoTile"},{"name":"ThemeTile"},{"name":"RankTile"},{"name":"RankRow"},{"name":"DaySlot"},{"name":"ActorCard"},{"name":"InfluenceTag"},{"name":"ViewerCount"},{"name":"ReactionBar"},{"name":"LiveReactions"},{"name":"PollCard"},{"name":"LivePlayer"},{"name":"VideoPlayer"},{"name":"VideoMeta"},{"name":"AIDisclosure"},{"name":"SignInDialog"},{"name":"AccountMenu"},{"name":"Skeleton"},{"name":"EmptyState"},{"name":"TopicBento"},{"name":"BottomNav"},{"name":"ChatPanel"},{"name":"WishCard"},{"name":"WishComposer"},{"name":"AskActor"},{"name":"AnswerTile"},{"name":"TopicHeader"},{"name":"ScheduleDay"},{"name":"ScheduleWeek"},{"name":"KindChip"},{"name":"ArticleFigure"},{"name":"ArticleTile"},{"name":"ArticleReactions"},{"name":"FollowupMeter"},{"name":"QuizCard"},{"name":"SourceList"},{"name":"ArticleCover"},{"name":"CodeExcerpt"},{"name":"ArticleTakeaway"},{"name":"AgentGlyph"},{"name":"AgentStatus"},{"name":"AgentCard"},{"name":"RunTrace"},{"name":"InboxItem"},{"name":"GpuBar"},{"name":"AgentTimeline"}]} */
 (function () {
   var React = window.React;
   var h = React.createElement;
@@ -714,6 +714,18 @@
       p.note ? h('p', { className: 'md-code-note' }, p.note) : null);
   }
 
+  /* ArticleTakeaway — 這篇寫給誰、回答什麼問題、讀完可以做什麼（每篇報導的敘事框架） */
+  function ArticleTakeaway(p) {
+    var u = p.use || {}, act = (u.do || []).filter(Boolean);
+    if (!act.length && !u.takeaway) return null;
+    return h('section', { className: 'md-takeaway' + (p.compact ? ' is-compact' : ''), 'aria-label': p.title || '讀完你可以' },
+      p.compact ? null : h('span', { className: 'md-takeaway-for' }, '寫給 ' + (u.for || '想了解這件事的人')),
+      !p.compact && p.question ? h('b', { className: 'md-takeaway-q' }, p.question) : null,
+      !p.compact && u.takeaway ? h('p', { className: 'md-takeaway-a' }, u.takeaway) : null,
+      act.length ? h('div', { className: 'md-takeaway-do' }, h('span', null, p.title || '讀完你可以'),
+        h('ol', null, act.map(function (x, i) { return h('li', { key: i }, x); }))) : null);
+  }
+
   /* SourceList — 「AI 撰寫 · 附來源」 and the source links */
   function SourceList(p) {
     return h('div', { className: 'md-sources' },
@@ -836,7 +848,7 @@
     ChatPanel: ChatPanel, WishCard: WishCard, WishComposer: WishComposer, AskActor: AskActor, AnswerTile: AnswerTile,
     TopicHeader: TopicHeader, ScheduleDay: ScheduleDay, ScheduleWeek: ScheduleWeek,
     KindChip: KindChip, ArticleFigure: ArticleFigure, ArticleTile: ArticleTile, ArticleReactions: ArticleReactions,
-    FollowupMeter: FollowupMeter, QuizCard: QuizCard, SourceList: SourceList, ArticleCover: ArticleCover, CodeExcerpt: CodeExcerpt,
+    FollowupMeter: FollowupMeter, QuizCard: QuizCard, SourceList: SourceList, ArticleCover: ArticleCover, CodeExcerpt: CodeExcerpt, ArticleTakeaway: ArticleTakeaway,
     AgentGlyph: AgentGlyph, AgentStatus: AgentStatus, AgentCard: AgentCard, RunTrace: RunTrace, InboxItem: InboxItem, GpuBar: GpuBar, AgentTimeline: AgentTimeline };
   window.Midea = Object.assign(window.Midea || {}, api);
 })();
